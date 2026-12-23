@@ -16,13 +16,16 @@ template <std::size_t Size> struct SCQ_IndexQueue {
   static constexpr std::size_t Threshold = 3 * Size - 1;
   static constexpr std::size_t Capacity = 2 * Size;
   static constexpr std::uint32_t NilIndex = static_cast<std::uint32_t>(-1);
+  static constexpr std::uint32_t CycleMask = 0x7FFF'FFFF;
+  static constexpr std::uint32_t CycleSignBit = 0x4000'0000;
   static constexpr std::uint64_t FinalizeBit = static_cast<std::uint64_t>(1)
                                                << 63;
   static constexpr std::uint64_t TailMask = FinalizeBit - 1;
 
 public:
   constexpr explicit SCQ_IndexQueue(bool empty = true) noexcept
-      : head(0), tail(0), threshold(empty ? -1 : Threshold) {
+      : head(empty ? Capacity : Size), tail(Capacity),
+        threshold(empty ? -1 : static_cast<int>(Threshold)) {
     for (std::size_t i = 0; i < Capacity; ++i) {
       buffer[i].store(pack(true, 0, NilIndex), std::memory_order_relaxed);
     }
@@ -32,8 +35,6 @@ public:
         buffer[i + Size].store(pack(true, 0, static_cast<std::uint32_t>(i)),
                                std::memory_order_relaxed);
       }
-      head.store(Size, std::memory_order_relaxed);
-      tail.store(2 * Size, std::memory_order_relaxed);
     }
   }
 
@@ -61,7 +62,7 @@ public:
     for (;;) {
       std::uint64_t headIndex = head.fetch_add(1, std::memory_order_relaxed);
       std::size_t bufferIndex = headIndex % Capacity;
-      std::uint32_t cycle = static_cast<std::uint32_t>(headIndex / Capacity);
+      std::uint32_t cycle = cycle_for(headIndex);
 
       for (;;) {
         std::uint64_t entry =
@@ -89,7 +90,7 @@ public:
           newCell = {NilIndex, cycle, cell.safe};
         }
 
-        if (cell.cycle < cycle) {
+        if (cycle_before(cell.cycle, cycle)) {
           if (!buffer[bufferIndex].compare_exchange_strong(
                   entry, pack(newCell), std::memory_order_relaxed)) {
             continue;
@@ -129,13 +130,13 @@ private:
 
   int enqueue_slot(std::uint64_t tailIndex, std::uint32_t index) noexcept {
     std::size_t bufferIndex = tailIndex % Capacity;
-    std::uint32_t cycle = static_cast<std::uint32_t>(tailIndex / Capacity);
+    std::uint32_t cycle = cycle_for(tailIndex);
 
     for (;;) {
       std::uint64_t entry = buffer[bufferIndex].load(std::memory_order_relaxed);
       Cell cell = unpack(entry);
 
-      if (cell.cycle >= cycle || cell.index != NilIndex ||
+      if (!cycle_before(cell.cycle, cycle) || cell.index != NilIndex ||
           (!cell.safe && head.load(std::memory_order_relaxed) > tailIndex)) {
         return -1;
       }
@@ -162,21 +163,29 @@ private:
     }
   }
 
+  static std::uint32_t cycle_for(std::uint64_t ticket) noexcept {
+    return static_cast<std::uint32_t>(ticket / Capacity) & CycleMask;
+  }
+
+  static bool cycle_before(std::uint32_t first, std::uint32_t second) noexcept {
+    // Interpret the modular difference as a signed 31-bit value.
+    return ((first - second) & CycleSignBit) != 0;
+  }
+
   std::uint64_t pack(const Cell &cell) const noexcept {
-    return (static_cast<std::uint64_t>(cell.safe) << 63) |
-           (static_cast<std::uint64_t>(cell.cycle >> 1) << 32) | cell.index;
+    return pack(cell.safe, cell.cycle, cell.index);
   }
 
   std::uint64_t pack(bool safe, std::uint32_t cycle,
                      std::uint32_t index) const noexcept {
     return (static_cast<std::uint64_t>(safe) << 63) |
-           (static_cast<std::uint64_t>(cycle >> 1) << 32) | index;
+           (static_cast<std::uint64_t>(cycle) << 32) | index;
   }
 
   Cell unpack(std::uint64_t value) const noexcept {
     Cell cell;
     cell.index = static_cast<std::uint32_t>(value & 0xFFFFFFFF);
-    cell.cycle = static_cast<std::uint32_t>((value >> 32) & 0x7FFFFFFF);
+    cell.cycle = static_cast<std::uint32_t>(value >> 32) & CycleMask;
     cell.safe = static_cast<bool>(value >> 63);
     return cell;
   }
@@ -200,12 +209,12 @@ public:
   SCQ() : allocQueue(true), freeQueue(false) {}
 
   void enqueue(const T &item) {
-    while (!try_enqueue(item)) {
+    while (try_enqueue(item) != 0) {
     }
   }
 
   void enqueue(T &&item) {
-    while (!try_enqueue(std::move(item))) {
+    while (try_enqueue(std::move(item)) != 0) {
     }
   }
 
