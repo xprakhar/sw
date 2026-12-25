@@ -1,32 +1,41 @@
 # sw
 
-`sw` is a C++ concurrent data structures library designed for high-performance
-multithreaded applications.
+`sw` is an early-stage C++20 concurrency library. The current focus is FIFO
+queues that multiple producers and consumers can share (MPMC). The repository
+contains two internal queue prototypes and tests, not a released queue API.
 
-## Goals
+## Current implementation
 
-The library aims to provide:
+- **Bounded SCQ (Scalable Circular Queue):** A fixed-capacity ring with
+  cache-line-aware slot mapping.
+  In the current prototype, a failed enqueue caused by a full queue seals it:
+  queued items can still be drained, but freeing slots does not allow new
+  enqueues. See [#25](https://github.com/xprakhar/sw/issues/25).
+- **Unbounded LSCQ (Linked SCQ):** A queue that grows by linking SCQ segments.
+  The prototype does not reclaim those segments, even on destruction. See
+  [#26](https://github.com/xprakhar/sw/issues/26).
 
-- Lock-free queues:
-  - SPSC
-  - MPMC
-  - SPMC
-  - MPSC
-- Safe memory reclamation
-- Work-stealing deques
-- Concurrent stacks
-- Additional concurrent data structures and synchronization primitives
+Both prototypes live in the [internal queue header](src/include/queue.hxx).
+The [GoogleTest suite](tests/unit/) covers FIFO behavior, concurrent handoff,
+slot reuse and rollover, and growth across segments. These tests do not
+establish concurrent linearizability or production lock-free guarantees.
 
-The exact API and implementation details may evolve as the library grows.
+## Roadmap
+
+The [GitHub project board](https://github.com/users/xprakhar/projects/2) tracks
+public API contracts, portable CI and packaging, and stronger correctness and
+progress verification. Planned work also includes safe memory reclamation,
+specialized queues and work-stealing deques, stacks and associative containers,
+and a task execution runtime. These are not shipped features.
 
 ## Requirements
 
-- A C++ compiler with C++ standard library support
+- A C/C++ toolchain with C++20 support
 - CMake 4.5 or newer
 - Ninja
 - `vcpkg` available on `PATH`
 
-The project uses the vcpkg manifest in `vcpkg.json` to install its dependencies.
+The [vcpkg manifest](vcpkg.json) declares GoogleTest for the test suite.
 
 ## Build
 
@@ -74,10 +83,10 @@ a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
 ## Project layout
 
-- `include/` - public headers
-- `src/` - library sources and private headers
-- `tests/unit/` - GoogleTest unit tests
-- `CMakeLists.txt` - top-level CMake configuration
-- `CMakePresets.json` - configure, build, and test presets
-- `vcpkg.json` - vcpkg dependencies
-- `vcpkg-configuration.json` - vcpkg registry configuration
+- [`include/`](include/) - headers exposed by the build, including the cache
+  slot-mapping utility and a sample greeting
+- [`src/`](src/) - library sources and internal queue prototypes
+- [`tests/unit/`](tests/unit/) - GoogleTest unit and concurrency tests
+- [`CMakePresets.json`](CMakePresets.json) - configure, build, and test presets
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch and commit conventions.
