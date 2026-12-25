@@ -4,29 +4,30 @@
 #include <array>
 #include <cstdint>
 
-#include "queue.hxx"
+#include "queue/scq.hxx"
 
 namespace {
 
-using DefaultLayout = sw::CacheRemap<unsigned char, 2 * sw::CacheLineBytes>;
-static_assert(DefaultLayout::remap(1) == sw::CacheLineBytes);
-static_assert(alignof(sw::SCQ<int, 32>) >= DefaultLayout::line_bytes);
+using DefaultLayout = weft::CacheRemap<unsigned char, 2 * weft::CacheLineBytes>;
+static_assert(DefaultLayout::remap(1) == weft::CacheLineBytes);
+static_assert(alignof(weft::SCQ<int, 32>) >= DefaultLayout::line_bytes);
 #if defined(__cpp_lib_hardware_interference_size)
-static_assert(!std::has_single_bit(std::hardware_destructive_interference_size) ||
-              DefaultLayout::line_bytes == std::hardware_destructive_interference_size);
+static_assert(
+    !std::has_single_bit(std::hardware_destructive_interference_size) ||
+    DefaultLayout::line_bytes == std::hardware_destructive_interference_size);
 #else
 static_assert(DefaultLayout::line_bytes == 64);
 #endif
 
-static_assert(sw::CacheRemap<int, 1>::remap(9) == 0);
-static_assert(sw::CacheRemap<std::uint64_t, 8, 64>::remap(15) == 7);
-static_assert(sw::CacheRemap<std::uint64_t, 32, 128>::remap(1) == 16);
-static_assert(sw::CacheRemap<std::uint64_t, 16, 8>::remap(19) == 3);
-static_assert(sw::CacheRemap<std::uint64_t, 16, 4>::remap(19) == 3);
-static_assert(sw::CacheRemap<char[3], 64>::remap(67) == 3);
+static_assert(weft::CacheRemap<int, 1>::remap(9) == 0);
+static_assert(weft::CacheRemap<std::uint64_t, 8, 64>::remap(15) == 7);
+static_assert(weft::CacheRemap<std::uint64_t, 32, 128>::remap(1) == 16);
+static_assert(weft::CacheRemap<std::uint64_t, 16, 8>::remap(19) == 3);
+static_assert(weft::CacheRemap<std::uint64_t, 16, 4>::remap(19) == 3);
+static_assert(weft::CacheRemap<char[3], 64>::remap(67) == 3);
 
 TEST(CacheRemapTest, VisitsEveryLineBeforeReusingOne) {
-  using Layout = sw::CacheRemap<std::uint32_t, 32, 32>;
+  using Layout = weft::CacheRemap<std::uint32_t, 32, 32>;
   std::array<bool, 32> seen{};
   for (std::size_t i = 0; i < seen.size(); ++i) {
     const auto slot = Layout::remap(i);
@@ -39,7 +40,7 @@ TEST(CacheRemapTest, VisitsEveryLineBeforeReusingOne) {
 }
 
 TEST(CacheRemapTest, MultiLineQueueReusesAllSlotsInOrder) {
-  sw::SCQ<int, 32> queue;
+  weft::SCQ<int, 32> queue;
   for (int base = 0; base < 256; base += 32) {
     for (int i = 0; i < 32; ++i) {
       ASSERT_EQ(queue.try_enqueue(base + i), 0);

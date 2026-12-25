@@ -29,25 +29,33 @@
       "name": "sanitizer-base",
       "hidden": true,
       "inherits": "default",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
     },
     {
       "name": "asan",
       "displayName": "AddressSanitizer",
       "inherits": "sanitizer-base",
-      "cacheVariables": { "SW_SANITIZER": "address" }
+      "cacheVariables": {
+        "SW_SANITIZER": "address"
+      }
     },
     {
       "name": "ubsan",
       "displayName": "UndefinedBehaviorSanitizer",
       "inherits": "sanitizer-base",
-      "cacheVariables": { "SW_SANITIZER": "undefined" }
+      "cacheVariables": {
+        "SW_SANITIZER": "undefined"
+      }
     },
     {
       "name": "tsan",
       "displayName": "ThreadSanitizer",
       "inherits": "sanitizer-base",
-      "cacheVariables": { "SW_SANITIZER": "thread" }
+      "cacheVariables": {
+        "SW_SANITIZER": "thread"
+      }
     }
   ],
   "buildPresets": [
@@ -55,10 +63,22 @@
       "name": "default",
       "configurePreset": "default"
     },
-    { "name": "package", "configurePreset": "package" },
-    { "name": "asan", "configurePreset": "asan" },
-    { "name": "ubsan", "configurePreset": "ubsan" },
-    { "name": "tsan", "configurePreset": "tsan" }
+    {
+      "name": "package",
+      "configurePreset": "package"
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "ubsan",
+      "configurePreset": "ubsan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    }
   ],
   "testPresets": [
     {
@@ -68,8 +88,20 @@
         "outputOnFailure": true
       }
     },
-    { "name": "asan", "inherits": "default", "configurePreset": "asan" },
-    { "name": "ubsan", "inherits": "default", "configurePreset": "ubsan" },
-    { "name": "tsan", "inherits": "default", "configurePreset": "tsan" }
+    {
+      "name": "asan",
+      "inherits": "default",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "ubsan",
+      "inherits": "default",
+      "configurePreset": "ubsan"
+    },
+    {
+      "name": "tsan",
+      "inherits": "default",
+      "configurePreset": "tsan"
+    }
   ]
 }
