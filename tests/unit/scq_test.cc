@@ -10,7 +10,7 @@
 #include <thread>
 #include <utility>
 
-#include "queue/scq.hxx"
+#include <weft/queue/scq.hxx>
 
 namespace {
 
@@ -158,9 +158,11 @@ struct PotentiallyThrowingAssignment {
 };
 
 template <typename Queue>
-concept SupportsDefaultEmplace = requires(Queue &queue) { queue.try_emplace(); };
+concept SupportsDefaultEmplace =
+    requires(Queue &queue) { queue.try_emplace(); };
 
-static_assert(!SupportsDefaultEmplace<weft::SCQ<PotentiallyThrowingAssignment, 2>>);
+static_assert(
+    !SupportsDefaultEmplace<weft::SCQ<PotentiallyThrowingAssignment, 2>>);
 
 TEST(SCQTest, EmplacesFromMultipleArguments) {
   weft::SCQ<std::pair<int, int>, 2> queue;

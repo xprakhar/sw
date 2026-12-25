@@ -1,10 +1,9 @@
-#include <weft/cache_remap.hxx>
 #include <gtest/gtest.h>
+#include <weft/queue/scq.hxx>
+#include <weft/utils/cache_remap.hxx>
 
 #include <array>
 #include <cstdint>
-
-#include "queue/scq.hxx"
 
 namespace {
 

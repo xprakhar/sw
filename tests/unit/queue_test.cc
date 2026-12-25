@@ -1,10 +1,9 @@
 #include <gtest/gtest.h>
+#include <weft/queue/lscq.hxx>
 
 #include <atomic>
 #include <thread>
 #include <vector>
-
-#include "queue/lscq.hxx"
 
 TEST(LSCQTest, StoresMoreThanOneRingBuffer) {
   weft::LSCQ<int, 4> queue;
