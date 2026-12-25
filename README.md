@@ -62,6 +62,16 @@ cmake --preset default -DSW_BUILD_TESTS=OFF
 cmake --build --preset default
 ```
 
+### Sanitizers
+
+Select `asan` (memory errors), `ubsan` (undefined behavior), or `tsan` (data
+races) as the configure, build, and test preset in CMake Tools. Each preset
+uses its own build directory and includes debugging symbols.
+
+On Windows, use MSVC for `asan` and make the compiler's AddressSanitizer
+runtime DLL available on `PATH` when running tests. `ubsan` and `tsan` require
+a supported non-Windows toolchain, such as Clang or GCC on Linux.
+
 ## Project layout
 
 - `include/` - public headers

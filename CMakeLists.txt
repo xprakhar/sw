@@ -13,11 +13,16 @@ endif()
 
 project(sw LANGUAGES C CXX)
 
-option(SW_BUILD_TESTS "Build Unit tests" ON)
-
-if (SW_BUILD_TESTS)
-  enable_testing()
+set(SW_SANITIZER "" CACHE STRING "Sanitizer: address, undefined, or thread")
+set_property(CACHE SW_SANITIZER PROPERTY STRINGS "" address undefined thread)
+if(NOT SW_SANITIZER STREQUAL "")
+  include(cmake/Sanitizers.cmake)
 endif()
 
 add_subdirectory(src)
-add_subdirectory(tests)
+
+option(SW_BUILD_TESTS "Build Unit tests" ON)
+if(SW_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

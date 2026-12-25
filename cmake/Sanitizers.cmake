@@ -1,0 +1,27 @@
+if(NOT SW_SANITIZER MATCHES "^(address|undefined|thread)$")
+  message(FATAL_ERROR "Unknown SW_SANITIZER '${SW_SANITIZER}'; use address, undefined, or thread.")
+endif()
+
+if(WIN32 AND NOT SW_SANITIZER STREQUAL "address")
+  message(FATAL_ERROR "The '${SW_SANITIZER}' sanitizer preset requires a supported non-Windows toolchain.")
+endif()
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  if(NOT SW_SANITIZER STREQUAL "address")
+    message(FATAL_ERROR "MSVC only supports AddressSanitizer. Use Clang or GCC for '${SW_SANITIZER}'.")
+  endif()
+  # MSVC selects the ASan runtime from the instrumented object files.
+  add_compile_options(/fsanitize=address)
+  add_link_options(/INCREMENTAL:NO)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+       CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  message(FATAL_ERROR "Use MSVC for the AddressSanitizer preset on Windows.")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+  add_compile_options("-fsanitize=${SW_SANITIZER}" -fno-omit-frame-pointer)
+  add_link_options("-fsanitize=${SW_SANITIZER}")
+  if(SW_SANITIZER STREQUAL "undefined")
+    add_compile_options(-fno-sanitize-recover=undefined)
+  endif()
+else()
+  message(FATAL_ERROR "Sanitizers are not configured for ${CMAKE_CXX_COMPILER_ID}.")
+endif()
