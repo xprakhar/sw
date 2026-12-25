@@ -120,6 +120,48 @@ TEST(SCQTest, SupportsCopyAndMoveEnqueue) {
   EXPECT_EQ(*owned, 43);
 }
 
+TEST(SCQTest, EnqueueAssignsWithoutCopyOrMoveConstruction) {
+  struct AssignOnly {
+    int value = 0;
+
+    AssignOnly() = default;
+    AssignOnly(const AssignOnly &) = delete;
+    AssignOnly(AssignOnly &&) = delete;
+    AssignOnly &operator=(const AssignOnly &) noexcept = default;
+    AssignOnly &operator=(AssignOnly &&other) noexcept {
+      value = std::exchange(other.value, 0);
+      return *this;
+    }
+  };
+
+  weft::SCQ<AssignOnly, 2> queue;
+  AssignOnly item;
+  item.value = 7;
+  ASSERT_TRUE(queue.try_enqueue(item));
+  EXPECT_EQ(item.value, 7);
+  item.value = 8;
+  ASSERT_TRUE(queue.try_enqueue(std::move(item)));
+  EXPECT_EQ(item.value, 0);
+
+  ASSERT_TRUE(queue.try_dequeue(item));
+  EXPECT_EQ(item.value, 7);
+  ASSERT_TRUE(queue.try_dequeue(item));
+  EXPECT_EQ(item.value, 8);
+}
+
+struct PotentiallyThrowingAssignment {
+  PotentiallyThrowingAssignment() noexcept = default;
+  PotentiallyThrowingAssignment &
+  operator=(PotentiallyThrowingAssignment &&) noexcept(false) {
+    return *this;
+  }
+};
+
+template <typename Queue>
+concept SupportsDefaultEmplace = requires(Queue &queue) { queue.try_emplace(); };
+
+static_assert(!SupportsDefaultEmplace<weft::SCQ<PotentiallyThrowingAssignment, 2>>);
+
 TEST(SCQTest, EmplacesFromMultipleArguments) {
   weft::SCQ<std::pair<int, int>, 2> queue;
   ASSERT_TRUE(queue.try_emplace(12, 34));
