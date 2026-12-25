@@ -3,7 +3,7 @@ include(GoogleTest)
 
 include_directories("${PROJECT_SOURCE_DIR}/src/include")
 # Discover tests with the same runtime environment used to run them.
-if(SW_SANITIZER)
+if(WEFT_SANITIZER)
   set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
 endif()
 
@@ -15,7 +15,7 @@ target_link_libraries(
   hello_test
   PRIVATE
     GTest::gtest_main
-    sw
+    weft  
 )
 
 gtest_discover_tests(hello_test)
@@ -36,11 +36,11 @@ target_link_libraries(
   queue_test
   PRIVATE
     GTest::gtest_main
-    sw
+    weft  
 )
 
 set(lscq_test_properties LABELS experimental-queue TIMEOUT 30)
-if(SW_SANITIZER STREQUAL "address" AND NOT WIN32)
+if(WEFT_SANITIZER STREQUAL "address" AND NOT WIN32)
   # LSCQ deliberately retains all segments until reclamation lands (#26).
   list(APPEND lscq_test_properties ENVIRONMENT_MODIFICATION
        "ASAN_OPTIONS=string_append::detect_leaks=0")
