@@ -1,8 +1,15 @@
-# sw
+# Invariant Weft
 
-`sw` is an early-stage C++20 concurrency library. The current focus is FIFO
-queues that multiple producers and consumers can share (MPMC). The repository
-contains two internal queue prototypes and tests, not a released queue API.
+**C++ concurrency and asynchronous execution, from atomics to I/O.**
+
+Weft is an early-stage, modular C++20 library being developed for concurrent
+data structures, safe memory reclamation, CPU executors, coroutines, and
+asynchronous socket and file I/O. It is intended as a reusable foundation for
+concurrent services, storage systems, and protocol runtimes.
+
+The `sw` repository and CMake package are the implementation of Invariant
+Weft. Today the library contains internal FIFO queue prototypes and build/test
+infrastructure, not a released concurrency or async-I/O API.
 
 ## Current implementation
 
@@ -20,13 +27,36 @@ The [GoogleTest suite](tests/unit/) covers FIFO behavior, concurrent handoff,
 slot reuse and rollover, and growth across segments. These tests do not
 establish concurrent linearizability or production lock-free guarantees.
 
-## Roadmap
+## Build and verification baseline
 
-The [GitHub project board](https://github.com/users/xprakhar/projects/2) tracks
-public API contracts, portable CI and packaging, and stronger correctness and
-progress verification. Planned work also includes safe memory reclamation,
-specialized queues and work-stealing deques, stacks and associative containers,
-and a task execution runtime. These are not shipped features.
+The relocatable CMake package, downstream-consumer smoke test, native
+Linux x86-64/AArch64 and Windows x86-64 CI, and ASan/UBSan/TSan presets are
+in place. See [build and coverage details](docs/build.md) and [the baseline
+CI issue](https://github.com/xprakhar/sw/issues/10).
+Only the sample greeting and cache-remapping utility are installed. The
+experimental queue tests have documented non-gating cases and LSCQ leak
+checking is disabled where applicable because reclamation is incomplete.
+
+## Intended capabilities
+
+These are roadmap targets, not shipped functionality.
+
+| Workstream | Planned capabilities |
+| --- | --- |
+| Concurrent structures | Bounded/unbounded queues, SPSC, MPSC, work stealing, stacks, maps and ordered structures |
+| Safe memory reclamation | Hazard Pointers, Hazard Eras, EBR/QSBR; optional RCU and qualified advanced reclamation |
+| CPU execution | Fixed-worker and work-stealing executors, task groups, channels, timers and cooperative cancellation |
+| Coroutines | C++20 tasks, awaitables and structured lifetime; optional C++26 scheduler/sender/receiver interoperability |
+| Asynchronous I/O | Linux `epoll` readiness-based sockets and `io_uring` completion-based socket and file operations, with backpressure and explicit cancellation |
+
+The [GitHub project board](https://github.com/users/xprakhar/projects/2) and
+[issues](https://github.com/xprakhar/sw/issues) track progress, including
+[public contracts](https://github.com/xprakhar/sw/issues/62),
+[verification](https://github.com/xprakhar/sw/issues/12), and the unified
+[execution/async-I/O epic](https://github.com/xprakhar/sw/issues/8).
+Progress claims are operation-specific and depend on stated hardware,
+allocator, payload and reclamation assumptions; coroutine suspension and
+asynchronous I/O do not inherently guarantee lock-free execution.
 
 ## Requirements
 
@@ -67,7 +97,7 @@ ctest --preset default
 
 For a build without tests, use the `package` preset or configure a fresh
 build with `SW_BUILD_TESTS=OFF`. See [building and consuming sw](docs/build.md)
-for installation, the CI matrix, and coverage limits.
+for installation, the CI matrix, and coverage limits. Existing package and target names remain `sw` and `sw::sw`.
 
 ### Sanitizers
 
