@@ -43,7 +43,7 @@ public:
     for (;;) {
       Node *node = head.load(std::memory_order_acquire);
       T value;
-      if (!node->queue.try_dequeue(value)) {
+      if (node->queue.try_dequeue(value)) {
         item = std::move(value);
         return true;
       }
@@ -54,7 +54,7 @@ public:
       }
 
       node->queue.reset_threshold();
-      if (!node->queue.try_dequeue(value)) {
+      if (node->queue.try_dequeue(value)) {
         item = std::move(value);
         return true;
       }
@@ -76,7 +76,7 @@ private:
         continue;
       }
 
-      if (!node->queue.try_enqueue(std::forward<U>(item))) {
+      if (node->queue.try_enqueue(std::forward<U>(item))) {
         return;
       }
 
