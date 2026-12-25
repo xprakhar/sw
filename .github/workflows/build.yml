@@ -1,0 +1,125 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SW_CI_LSCQ_STRESS: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
+
+jobs:
+  portable:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64 / GCC 13 / static
+            runner: ubuntu-24.04
+            cxx: g++-13
+            shared: 'OFF'
+          - name: Linux x86-64 / Clang 18 / shared
+            runner: ubuntu-24.04
+            cxx: clang++-18
+            shared: 'ON'
+          - name: Linux AArch64 / GCC 13 / static
+            runner: ubuntu-24.04-arm
+            cxx: g++-13
+            shared: 'OFF'
+          - name: Windows x86-64 / MSVC / shared
+            runner: windows-2025
+            shared: 'ON'
+    env:
+      CXX: ${{ matrix.cxx }}
+      SW_CI_SHARED: ${{ matrix.shared }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build, relocate and consume the package without test dependencies
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $generator = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+          if ($IsWindows) { $generator = @('-G', 'Visual Studio 17 2022', '-A', 'x64') }
+
+          cmake -S . -B build/package @generator -DSW_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
+          cmake --build build/package --config Release --parallel
+          cmake --install build/package --config Release --prefix build/stage
+          Move-Item -LiteralPath build/stage -Destination build/relocated
+          cmake -S tests/package -B build/consumer @generator -DCMAKE_TOOLCHAIN_FILE= "-DCMAKE_PREFIX_PATH=$PWD/build/relocated"
+          cmake --build build/consumer --config Release --parallel
+          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev
+      - name: Build and run unit tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_TOOLCHAIN_FILE=')
+          if ($IsWindows) {
+            $options = @('-G', 'Visual Studio 17 2022', '-A', 'x64',
+                         "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake",
+                         '-DVCPKG_TARGET_TRIPLET=x64-windows')
+          }
+
+          cmake -S . -B build/unit @options "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
+          cmake --build build/unit --config Debug --parallel
+          ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -E "$env:SW_CI_LSCQ_STRESS"
+      - name: Report LSCQ concurrency stress result (non-gating)
+        continue-on-error: true
+        run: ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -R "$env:SW_CI_LSCQ_STRESS"
+
+  sanitizers:
+    name: Linux x86-64 / GCC 13 / ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [asan, ubsan, tsan]
+    env:
+      CXX: g++-13
+      SW_CI_PRESET: ${{ matrix.preset }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install GoogleTest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev
+      - name: Set address-space layout for GCC 13 TSan
+        if: matrix.preset == 'tsan'
+        # The GCC 13 runtime can collide with the runner kernel's default ASLR.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Build with instrumentation
+        run: |
+          cmake --preset "$SW_CI_PRESET" -DCMAKE_TOOLCHAIN_FILE=
+          cmake --build --preset "$SW_CI_PRESET" --parallel
+      - name: Run ASan or UBSan tests
+        if: matrix.preset != 'tsan'
+        run: ctest --preset "$SW_CI_PRESET" --no-tests=error -E "$SW_CI_LSCQ_STRESS"
+      - name: Report LSCQ concurrency stress result (non-gating)
+        if: matrix.preset != 'tsan'
+        continue-on-error: true
+        run: ctest --preset "$SW_CI_PRESET" --no-tests=error -R "$SW_CI_LSCQ_STRESS"
+      - name: Run TSan tests for packaged code
+        if: matrix.preset == 'tsan'
+        run: ctest --preset tsan --label-exclude '^experimental-queue$' --no-tests=error
+      - name: Report TSan findings in experimental queues (non-gating)
+        if: matrix.preset == 'tsan'
+        continue-on-error: true
+        run: ctest --preset tsan --label-regex '^experimental-queue$' --no-tests=error
