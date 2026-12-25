@@ -1,12 +1,20 @@
-cmake_minimum_required(VERSION 4.5)
-
 add_library(sw greet.cxx)
+add_library(sw::sw ALIAS sw)
 
 target_include_directories(
   sw
   PUBLIC
-    "${PROJECT_SOURCE_DIR}/include"
+    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
-target_compile_features(sw INTERFACE cxx_std_20)
+target_compile_features(sw PUBLIC cxx_std_20)
+set_target_properties(sw PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+if(NOT SW_SANITIZER)
+  install(TARGETS sw EXPORT swTargets)
+  install(FILES "${PROJECT_SOURCE_DIR}/include/greet.hxx"
+                "${PROJECT_SOURCE_DIR}/include/cache_remap.hxx"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()

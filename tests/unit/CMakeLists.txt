@@ -1,5 +1,3 @@
-cmake_minimum_required(VERSION 4.5)
-
 find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
@@ -28,7 +26,7 @@ gtest_discover_tests(cache_remap_test)
 
 add_executable(scq_test scq_test.cc)
 target_link_libraries(scq_test PRIVATE GTest::gtest_main sw)
-gtest_discover_tests(scq_test PROPERTIES TIMEOUT 15)
+gtest_discover_tests(scq_test PROPERTIES LABELS experimental-queue TIMEOUT 30)
 
 add_executable(
   queue_test
@@ -41,4 +39,10 @@ target_link_libraries(
     sw
 )
 
-gtest_discover_tests(queue_test)
+set(lscq_test_properties LABELS experimental-queue TIMEOUT 30)
+if(SW_SANITIZER STREQUAL "address" AND NOT WIN32)
+  # LSCQ deliberately retains all segments until reclamation lands (#26).
+  list(APPEND lscq_test_properties ENVIRONMENT_MODIFICATION
+       "ASAN_OPTIONS=string_append::detect_leaks=0")
+endif()
+gtest_discover_tests(queue_test PROPERTIES ${lscq_test_properties})

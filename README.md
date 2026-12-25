@@ -31,11 +31,12 @@ and a task execution runtime. These are not shipped features.
 ## Requirements
 
 - A C/C++ toolchain with C++20 support
-- CMake 4.5 or newer
-- Ninja
-- `vcpkg` available on `PATH`
+- CMake 3.25 or newer
+- Ninja for the supplied presets (other CMake generators also work)
 
-The [vcpkg manifest](vcpkg.json) declares GoogleTest for the test suite.
+The library itself has no third-party dependency. Tests require GoogleTest;
+use an installed package or let vcpkg install the [manifest's](vcpkg.json)
+`tests` feature.
 
 ## Build
 
@@ -64,12 +65,9 @@ Tests are enabled by default. Run them with:
 ctest --preset default
 ```
 
-To configure a build without tests:
-
-```sh
-cmake --preset default -DSW_BUILD_TESTS=OFF
-cmake --build --preset default
-```
+For a build without tests, use the `package` preset or configure a fresh
+build with `SW_BUILD_TESTS=OFF`. See [building and consuming sw](docs/build.md)
+for installation, the CI matrix, and coverage limits.
 
 ### Sanitizers
 
