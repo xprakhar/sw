@@ -55,7 +55,7 @@ qualification or a guarantee that a particular revision passed:
 | Linux x86-64 | GCC 13 | C++20 unit tests, relocated static package |
 | Linux x86-64 | Clang 18 | C++20 unit tests, relocated shared package |
 | Linux AArch64 (native) | GCC 13 | C++20 unit tests, relocated static package |
-| Windows x86-64 | MSVC (VS 2022) | C++20 unit tests, relocated DLL package |
+| Windows x86-64 | Runner's MSVC x64 toolchain (Ninja) | C++20 unit tests, relocated DLL package |
 | Linux x86-64 | GCC 13 | ASan, UBSan and TSan presets |
 
 The [standalone consumer](../tests/package/) compiles the installed headers,
