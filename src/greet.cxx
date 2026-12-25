@@ -1,4 +1,4 @@
-#include "greet.hxx"
+#include <weft/greet.hxx>
 
 #include <iostream>
 

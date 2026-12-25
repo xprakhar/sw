@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <greet.hxx>
+#include <weft/greet.hxx>
 
 // Demonstrate some basic assertions.
 TEST(HelloTest, BasicAssertions) {

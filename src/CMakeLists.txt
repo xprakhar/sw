@@ -14,7 +14,7 @@ set_target_properties(weft PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 if(NOT WEFT_SANITIZER)
   install(TARGETS weft EXPORT weftTargets)
-  install(FILES "${PROJECT_SOURCE_DIR}/include/greet.hxx"
-                "${PROJECT_SOURCE_DIR}/include/cache_remap.hxx"
-          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(FILES "${PROJECT_SOURCE_DIR}/include/weft/greet.hxx"
+                "${PROJECT_SOURCE_DIR}/include/weft/cache_remap.hxx"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft")
 endif()
