@@ -7,8 +7,8 @@ data structures, safe memory reclamation, CPU executors, coroutines, and
 asynchronous socket and file I/O. It is intended as a reusable foundation for
 concurrent services, storage systems, and protocol runtimes.
 
-The `sw` repository and CMake package are the implementation of Invariant
-Weft. Today the library contains internal FIFO queue prototypes and build/test
+The `sw` repository hosts Invariant Weft and builds the `weft` CMake package.
+Today the library contains internal FIFO queue prototypes and build/test
 infrastructure, not a released concurrency or async-I/O API.
 
 ## Current implementation
@@ -22,7 +22,8 @@ infrastructure, not a released concurrency or async-I/O API.
   The prototype does not reclaim those segments, even on destruction. See
   [#26](https://github.com/xprakhar/sw/issues/26).
 
-Both prototypes live in the [internal queue header](src/include/queue.hxx).
+The prototypes live in separate internal headers for [SCQ](src/include/queue/scq.hxx)
+and [LSCQ](src/include/queue/lscq.hxx).
 The [GoogleTest suite](tests/unit/) covers FIFO behavior, concurrent handoff,
 slot reuse and rollover, and growth across segments. These tests do not
 establish concurrent linearizability or production lock-free guarantees.
@@ -96,8 +97,9 @@ ctest --preset default
 ```
 
 For a build without tests, use the `package` preset or configure a fresh
-build with `SW_BUILD_TESTS=OFF`. See [building and consuming sw](docs/build.md)
-for installation, the CI matrix, and coverage limits. Existing package and target names remain `sw` and `sw::sw`.
+build with `WEFT_BUILD_TESTS=OFF`. See [building and consuming Weft](docs/build.md)
+for installation, the CI matrix, and coverage limits. The package is named
+`weft` and exports the `weft::weft` target.
 
 ### Sanitizers
 

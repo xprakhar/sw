@@ -1,5 +1,5 @@
 add_library(weft greet.cxx)
-add_library(weft:weft ALIAS weft)
+add_library(weft::weft ALIAS weft)
 
 target_include_directories(
   weft 

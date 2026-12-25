@@ -22,7 +22,7 @@
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "SW_BUILD_TESTS": "OFF"
+        "WEFT_BUILD_TESTS": "OFF"
       }
     },
     {
@@ -38,7 +38,7 @@
       "displayName": "AddressSanitizer",
       "inherits": "sanitizer-base",
       "cacheVariables": {
-        "SW_SANITIZER": "address"
+        "WEFT_SANITIZER": "address"
       }
     },
     {
@@ -46,7 +46,7 @@
       "displayName": "UndefinedBehaviorSanitizer",
       "inherits": "sanitizer-base",
       "cacheVariables": {
-        "SW_SANITIZER": "undefined"
+        "WEFT_SANITIZER": "undefined"
       }
     },
     {
@@ -54,7 +54,7 @@
       "displayName": "ThreadSanitizer",
       "inherits": "sanitizer-base",
       "cacheVariables": {
-        "SW_SANITIZER": "thread"
+        "WEFT_SANITIZER": "thread"
       }
     }
   ],

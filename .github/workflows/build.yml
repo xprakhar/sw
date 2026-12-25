@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  SW_CI_LSCQ_STRESS: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
+  WEFT_CI_LSCQ_STRESS: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
 
 jobs:
   portable:
@@ -38,7 +38,7 @@ jobs:
             shared: 'ON'
     env:
       CXX: ${{ matrix.cxx }}
-      SW_CI_SHARED: ${{ matrix.shared }}
+      WEFT_CI_SHARED: ${{ matrix.shared }}
     defaults:
       run:
         shell: pwsh
@@ -52,7 +52,7 @@ jobs:
           $generator = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
           if ($IsWindows) { & ./.github/scripts/enter-msvc.ps1 }
 
-          cmake -S . -B build/package @generator -DSW_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
+          cmake -S . -B build/package @generator -DWEFT_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
           cmake --build build/package --config Release --parallel
           cmake --install build/package --config Release --prefix build/stage
           Move-Item -LiteralPath build/stage -Destination build/relocated
@@ -75,12 +75,12 @@ jobs:
                            '-DVCPKG_TARGET_TRIPLET=x64-windows')
           }
 
-          cmake -S . -B build/unit -G Ninja -DCMAKE_BUILD_TYPE=Debug @toolchain "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
+          cmake -S . -B build/unit -G Ninja -DCMAKE_BUILD_TYPE=Debug @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
           cmake --build build/unit --config Debug --parallel
-          ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -E "$env:SW_CI_LSCQ_STRESS"
+          ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -E "$env:WEFT_CI_LSCQ_STRESS"
       - name: Report LSCQ concurrency stress result (non-gating)
         continue-on-error: true
-        run: ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -R "$env:SW_CI_LSCQ_STRESS"
+        run: ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -R "$env:WEFT_CI_LSCQ_STRESS"
 
   sanitizers:
     name: Linux x86-64 / GCC 13 / ${{ matrix.preset }}
@@ -92,7 +92,7 @@ jobs:
         preset: [asan, ubsan, tsan]
     env:
       CXX: g++-13
-      SW_CI_PRESET: ${{ matrix.preset }}
+      WEFT_CI_PRESET: ${{ matrix.preset }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -107,15 +107,15 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Build with instrumentation
         run: |
-          cmake --preset "$SW_CI_PRESET" -DCMAKE_TOOLCHAIN_FILE=
-          cmake --build --preset "$SW_CI_PRESET" --parallel
+          cmake --preset "$WEFT_CI_PRESET" -DCMAKE_TOOLCHAIN_FILE=
+          cmake --build --preset "$WEFT_CI_PRESET" --parallel
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$SW_CI_PRESET" --no-tests=error -E "$SW_CI_LSCQ_STRESS"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -E "$WEFT_CI_LSCQ_STRESS"
       - name: Report LSCQ concurrency stress result (non-gating)
         if: matrix.preset != 'tsan'
         continue-on-error: true
-        run: ctest --preset "$SW_CI_PRESET" --no-tests=error -R "$SW_CI_LSCQ_STRESS"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -R "$WEFT_CI_LSCQ_STRESS"
       - name: Run TSan tests for packaged code
         if: matrix.preset == 'tsan'
         run: ctest --preset tsan --label-exclude '^experimental-queue$' --no-tests=error
