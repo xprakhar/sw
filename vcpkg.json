@@ -1,5 +1,8 @@
 {
-  "dependencies": [
-    "gtest"
-  ]
+  "features": {
+    "tests": {
+      "description": "Build the sw unit tests",
+      "dependencies": ["gtest"]
+    }
+  }
 }
