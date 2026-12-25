@@ -43,11 +43,11 @@ TEST(CacheRemapTest, MultiLineQueueReusesAllSlotsInOrder) {
   weft::SCQ<int, 32> queue;
   for (int base = 0; base < 256; base += 32) {
     for (int i = 0; i < 32; ++i) {
-      ASSERT_EQ(queue.try_enqueue(base + i), 0);
+      ASSERT_TRUE(queue.try_enqueue(base + i));
     }
     for (int i = 0; i < 32; ++i) {
       int value = -1;
-      ASSERT_EQ(queue.try_dequeue(value), 0);
+      ASSERT_TRUE(queue.try_dequeue(value));
       EXPECT_EQ(value, base + i);
     }
   }

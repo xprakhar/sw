@@ -15,12 +15,12 @@ TEST(LSCQTest, StoresMoreThanOneRingBuffer) {
 
   for (int i = 0; i < 100; ++i) {
     int value = -1;
-    ASSERT_EQ(queue.try_dequeue(value), 0);
+    ASSERT_TRUE(queue.try_dequeue(value));
     EXPECT_EQ(value, i);
   }
 
   int value = -1;
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 }
 
 TEST(LSCQTest, SupportsConcurrentProducersAndConsumers) {
@@ -49,7 +49,7 @@ TEST(LSCQTest, SupportsConcurrentProducersAndConsumers) {
     consumers.emplace_back([&] {
       while (consumed.load(std::memory_order_relaxed) < total) {
         int value = -1;
-        if (queue.try_dequeue(value) == 0) {
+        if (queue.try_dequeue(value)) {
           ASSERT_GE(value, 0);
           ASSERT_LT(value, total);
           EXPECT_FALSE(seen[value].exchange(true));
