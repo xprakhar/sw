@@ -50,7 +50,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $generator = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
-          if ($IsWindows) { $generator = @('-G', 'Visual Studio 17 2022', '-A', 'x64') }
+          if ($IsWindows) { & ./.github/scripts/enter-msvc.ps1 }
 
           cmake -S . -B build/package @generator -DSW_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
           cmake --build build/package --config Release --parallel
@@ -68,14 +68,14 @@ jobs:
       - name: Build and run unit tests
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_TOOLCHAIN_FILE=')
+          $toolchain = @('-DCMAKE_TOOLCHAIN_FILE=')
           if ($IsWindows) {
-            $options = @('-G', 'Visual Studio 17 2022', '-A', 'x64',
-                         "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake",
-                         '-DVCPKG_TARGET_TRIPLET=x64-windows')
+            & ./.github/scripts/enter-msvc.ps1
+            $toolchain = @("-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake",
+                           '-DVCPKG_TARGET_TRIPLET=x64-windows')
           }
 
-          cmake -S . -B build/unit @options "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
+          cmake -S . -B build/unit -G Ninja -DCMAKE_BUILD_TYPE=Debug @toolchain "-DBUILD_SHARED_LIBS=$env:SW_CI_SHARED"
           cmake --build build/unit --config Debug --parallel
           ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -E "$env:SW_CI_LSCQ_STRESS"
       - name: Report LSCQ concurrency stress result (non-gating)
