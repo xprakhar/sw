@@ -1,0 +1,44 @@
+cmake_minimum_required(VERSION 4.5)
+
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+
+include_directories("${PROJECT_SOURCE_DIR}/src/include")
+# Discover tests with the same runtime environment used to run them.
+if(SW_SANITIZER)
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
+endif()
+
+add_executable(
+  hello_test
+  hello_test.cc
+)
+target_link_libraries(
+  hello_test
+  PRIVATE
+    GTest::gtest_main
+    sw
+)
+
+gtest_discover_tests(hello_test)
+
+add_executable(cache_remap_test cache_remap_test.cc)
+target_link_libraries(cache_remap_test PRIVATE GTest::gtest_main sw)
+gtest_discover_tests(cache_remap_test)
+
+add_executable(scq_test scq_test.cc)
+target_link_libraries(scq_test PRIVATE GTest::gtest_main sw)
+gtest_discover_tests(scq_test PROPERTIES TIMEOUT 15)
+
+add_executable(
+  queue_test
+  queue_test.cc
+)
+target_link_libraries(
+  queue_test
+  PRIVATE
+    GTest::gtest_main
+    sw
+)
+
+gtest_discover_tests(queue_test)

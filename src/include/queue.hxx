@@ -1,3 +1,5 @@
+#include <cache_remap.hxx>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -9,6 +11,64 @@ namespace sw {
 
 namespace _detail {
 
+// Owns ticket reservations and the finalized bit carried by the tail counter.
+class SCQ_Tickets {
+public:
+  static constexpr std::uint64_t FinalizeBit = std::uint64_t{1} << 63;
+  static constexpr std::uint64_t TailMask = FinalizeBit - 1;
+
+  constexpr SCQ_Tickets(std::uint64_t firstHead,
+                        std::uint64_t firstTail) noexcept
+      : head(firstHead), tail(firstTail) {}
+
+  std::uint64_t reserve_head() noexcept {
+    return head.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  std::uint64_t reserve_tail() noexcept {
+    return tail.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  std::uint64_t current_head() const noexcept {
+    return head.load(std::memory_order_relaxed);
+  }
+
+  std::uint64_t current_tail() const noexcept {
+    return tail.load(std::memory_order_relaxed);
+  }
+
+  void finalize() noexcept {
+    tail.fetch_or(FinalizeBit, std::memory_order_seq_cst);
+  }
+
+  bool catchup_if_empty(std::uint64_t nextHead) noexcept {
+    return catchup_if_empty(current_tail(), nextHead);
+  }
+
+  // Returns whether the observed tail had reached the end of the scan. A
+  // concurrent reservation may already have advanced tail by the time we CAS.
+  bool catchup_if_empty(std::uint64_t observedTail,
+                        std::uint64_t nextHead) noexcept {
+    if ((observedTail & TailMask) > nextHead) {
+      return false;
+    }
+    while (!tail.compare_exchange_weak(
+        observedTail, nextHead | (observedTail & FinalizeBit),
+        std::memory_order_relaxed)) {
+      nextHead = current_head();
+      observedTail = current_tail();
+      if ((observedTail & TailMask) >= nextHead) {
+        break;
+      }
+    }
+    return true;
+  }
+
+private:
+  std::atomic<std::uint64_t> head;
+  std::atomic<std::uint64_t> tail;
+};
+
 template <std::size_t Size> struct SCQ_IndexQueue {
   static_assert(Size > 0, "SCQ size must be greater than zero");
   static_assert((Size & (Size - 1)) == 0, "SCQ size must be a power of two");
@@ -18,22 +78,25 @@ template <std::size_t Size> struct SCQ_IndexQueue {
   static constexpr std::uint32_t NilIndex = static_cast<std::uint32_t>(-1);
   static constexpr std::uint32_t CycleMask = 0x7FFF'FFFF;
   static constexpr std::uint32_t CycleSignBit = 0x4000'0000;
-  static constexpr std::uint64_t FinalizeBit = static_cast<std::uint64_t>(1)
-                                               << 63;
-  static constexpr std::uint64_t TailMask = FinalizeBit - 1;
 
 public:
-  constexpr explicit SCQ_IndexQueue(bool empty = true) noexcept
-      : head(empty ? Capacity : Size), tail(Capacity),
+  // The initial cycle contains any preloaded entries; enqueues start in the
+  // next cycle. The default initializes exactly one cycle of ticket history.
+  constexpr explicit SCQ_IndexQueue(bool empty = true,
+                                    std::uint32_t initialCycle = 0) noexcept
+      : tickets(first_tail(initialCycle) - (empty ? 0 : Size),
+                first_tail(initialCycle)),
         threshold(empty ? -1 : static_cast<int>(Threshold)) {
     for (std::size_t i = 0; i < Capacity; ++i) {
-      buffer[i].store(pack(true, 0, NilIndex), std::memory_order_relaxed);
+      buffer[i].store(pack(true, initialCycle & CycleMask, NilIndex),
+                      std::memory_order_relaxed);
     }
 
     if (!empty) {
       for (std::size_t i = 0; i < Size; ++i) {
-        buffer[i + Size].store(pack(true, 0, static_cast<std::uint32_t>(i)),
-                               std::memory_order_relaxed);
+        buffer[Layout::remap(i + Size)].store(
+            pack(true, initialCycle & CycleMask, static_cast<std::uint32_t>(i)),
+            std::memory_order_relaxed);
       }
     }
   }
@@ -44,11 +107,11 @@ public:
   }
 
   int try_enqueue(std::uint32_t index) noexcept {
-    std::uint64_t tailValue = tail.fetch_add(1, std::memory_order_relaxed);
-    if ((tailValue & FinalizeBit) != 0) {
+    const auto tailValue = tickets.reserve_tail();
+    if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
       return -1;
     }
-    if (!enqueue_slot(tailValue & TailMask, index)) {
+    if (!enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
       return 0;
     }
     return -1;
@@ -60,8 +123,8 @@ public:
     }
 
     for (;;) {
-      std::uint64_t headIndex = head.fetch_add(1, std::memory_order_relaxed);
-      std::size_t bufferIndex = headIndex % Capacity;
+      const auto headIndex = tickets.reserve_head();
+      const auto bufferIndex = Layout::remap(headIndex);
       std::uint32_t cycle = cycle_for(headIndex);
 
       for (;;) {
@@ -74,11 +137,7 @@ public:
               pack(false, 0, NilIndex), std::memory_order_relaxed);
           index = unpack(consumedEntry).index;
           if (index == NilIndex) {
-            std::uint64_t tailValue = tail.load(std::memory_order_relaxed);
-            std::uint64_t tailIndex = tailValue & TailMask;
-            if (tailIndex <= headIndex + 1) {
-              catchup(tailValue, headIndex + 1);
-            }
+            tickets.catchup_if_empty(headIndex + 1);
             threshold.fetch_sub(1, std::memory_order_relaxed);
             return -1;
           }
@@ -97,10 +156,7 @@ public:
           }
         }
 
-        std::uint64_t tailValue = tail.load(std::memory_order_relaxed);
-        std::uint64_t tailIndex = tailValue & TailMask;
-        if (tailIndex <= headIndex + 1) {
-          catchup(tailValue, headIndex + 1);
+        if (tickets.catchup_if_empty(headIndex + 1)) {
           threshold.fetch_sub(1, std::memory_order_relaxed);
           return -1;
         }
@@ -113,9 +169,7 @@ public:
     }
   }
 
-  void finalize() noexcept {
-    tail.fetch_or(FinalizeBit, std::memory_order_seq_cst);
-  }
+  void finalize() noexcept { tickets.finalize(); }
 
   void reset_threshold() noexcept {
     threshold.store(Threshold, std::memory_order_seq_cst);
@@ -129,7 +183,7 @@ private:
   };
 
   int enqueue_slot(std::uint64_t tailIndex, std::uint32_t index) noexcept {
-    std::size_t bufferIndex = tailIndex % Capacity;
+    const auto bufferIndex = Layout::remap(tailIndex);
     std::uint32_t cycle = cycle_for(tailIndex);
 
     for (;;) {
@@ -137,7 +191,7 @@ private:
       Cell cell = unpack(entry);
 
       if (!cycle_before(cell.cycle, cycle) || cell.index != NilIndex ||
-          (!cell.safe && head.load(std::memory_order_relaxed) > tailIndex)) {
+          (!cell.safe && tickets.current_head() > tailIndex)) {
         return -1;
       }
 
@@ -151,16 +205,8 @@ private:
     }
   }
 
-  void catchup(std::uint64_t localTail, std::uint64_t localHead) noexcept {
-    while (!tail.compare_exchange_weak(localTail,
-                                       localHead | (localTail & FinalizeBit),
-                                       std::memory_order_relaxed)) {
-      localHead = head.load(std::memory_order_relaxed);
-      localTail = tail.load(std::memory_order_relaxed);
-      if ((localTail & TailMask) >= localHead) {
-        break;
-      }
-    }
+  static constexpr std::uint64_t first_tail(std::uint32_t initialCycle) noexcept {
+    return (static_cast<std::uint64_t>(initialCycle & CycleMask) + 1) * Capacity;
   }
 
   static std::uint32_t cycle_for(std::uint64_t ticket) noexcept {
@@ -191,11 +237,11 @@ private:
   }
 
   using BufferCell = std::atomic<std::uint64_t>;
+  using Layout = CacheRemap<BufferCell, Capacity>;
 
-  std::atomic<std::uint64_t> head;
-  std::atomic<std::uint64_t> tail;
+  SCQ_Tickets tickets;
   std::atomic<int> threshold;
-  std::array<BufferCell, Capacity> buffer;
+  alignas(Layout::line_bytes) std::array<BufferCell, Capacity> buffer;
 };
 
 } // namespace _detail

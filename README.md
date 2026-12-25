@@ -76,7 +76,7 @@ a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
 - `include/` - public headers
 - `src/` - library sources and private headers
-- `tests/` - test sources
+- `tests/unit/` - GoogleTest unit tests
 - `CMakeLists.txt` - top-level CMake configuration
 - `CMakePresets.json` - configure, build, and test presets
 - `vcpkg.json` - vcpkg dependencies

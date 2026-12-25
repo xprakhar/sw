@@ -4,25 +4,7 @@
 #include <thread>
 #include <vector>
 
-#include "../src/include/queue.hxx"
-
-TEST(SCQTest, SupportsBoundedFIFO) {
-  sw::SCQ<int, 4> queue;
-
-  for (int i = 0; i < 4; ++i) {
-    EXPECT_EQ(queue.try_enqueue(i), 0);
-  }
-  EXPECT_EQ(queue.try_enqueue(4), -1);
-
-  for (int i = 0; i < 4; ++i) {
-    int value = -1;
-    ASSERT_EQ(queue.try_dequeue(value), 0);
-    EXPECT_EQ(value, i);
-  }
-
-  int value = -1;
-  EXPECT_EQ(queue.try_dequeue(value), -1);
-}
+#include "queue.hxx"
 
 TEST(LSCQTest, StoresMoreThanOneRingBuffer) {
   sw::LSCQ<int, 4> queue;
