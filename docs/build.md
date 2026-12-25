@@ -1,4 +1,8 @@
-# Building and consuming sw
+# Building and consuming Invariant Weft
+
+The repository and installed CMake package retain the `sw` identifiers; the
+product is named Invariant Weft. The documented commands and target names are
+unchanged.
 
 The `default` preset builds the library and GoogleTest suite in
 `build/default`. With tests enabled, CMake uses a supplied toolchain first,
