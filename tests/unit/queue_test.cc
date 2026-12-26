@@ -2,6 +2,9 @@
 #include <weft/queue/lscq.hxx>
 
 #include <atomic>
+#include <latch>
+#include <memory>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -20,6 +23,44 @@ TEST(LSCQTest, StoresMoreThanOneRingBuffer) {
 
   int value = -1;
   EXPECT_FALSE(queue.try_dequeue(value));
+}
+
+TEST(LSCQTest, RetriesMoveWhenSegmentFinalizesDuringAssignment) {
+  struct Payload {
+    std::unique_ptr<int> value;
+    std::latch *started = nullptr;
+    std::latch *resume = nullptr;
+
+    Payload &operator=(Payload &&source) noexcept {
+      value = std::move(source.value);
+      if (auto *signal = std::exchange(source.started, nullptr)) {
+        signal->count_down();
+        source.resume->wait();
+      }
+      return *this;
+    }
+  };
+
+  weft::LSCQ<Payload, 1> queue;
+  std::latch started(1);
+  std::latch resume(1);
+  Payload delayed{std::make_unique<int>(1), &started, &resume};
+  std::thread producer([&] { queue.enqueue(std::move(delayed)); });
+
+  started.wait();
+  // The delayed producer holds the only slot; this enqueue seals its segment.
+  queue.enqueue(Payload{std::make_unique<int>(2)});
+  resume.count_down();
+  producer.join();
+
+  Payload output;
+  ASSERT_TRUE(queue.try_dequeue(output));
+  ASSERT_NE(output.value, nullptr);
+  EXPECT_EQ(*output.value, 2);
+  ASSERT_TRUE(queue.try_dequeue(output));
+  ASSERT_NE(output.value, nullptr);
+  EXPECT_EQ(*output.value, 1);
+  EXPECT_FALSE(queue.try_dequeue(output));
 }
 
 TEST(LSCQTest, SupportsConcurrentProducersAndConsumers) {

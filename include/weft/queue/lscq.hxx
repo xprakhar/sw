@@ -3,6 +3,7 @@
 
 #include "scq.hxx"
 #include <cstddef>
+#include <memory>
 
 namespace weft {
 template <typename T, std::size_t Capacity> class LSCQ {
@@ -12,7 +13,7 @@ template <typename T, std::size_t Capacity> class LSCQ {
 
 private:
   struct Node {
-    SCQ<T, Capacity> queue;
+    SCQ<T, Capacity, true> queue;
     std::atomic<Node *> next;
 
     Node() : next(nullptr) {}
@@ -34,17 +35,17 @@ public:
 
   void enqueue(T &&item) { enqueue_impl(std::move(item)); }
 
-  template <typename... Args> int emplace(Args &&...args) {
+  template <typename... Args> void emplace(Args &&...args) {
     T item(std::forward<Args>(args)...);
-    return enqueue(std::move(item));
+    enqueue(std::move(item));
   }
 
-  bool try_dequeue(T &item) {
+  bool try_dequeue(T &item) noexcept(SCQ<T, Capacity, true>::ExtractNoexcept)
+    requires(std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>)
+  {
     for (;;) {
       Node *node = head.load(std::memory_order_acquire);
-      T value;
-      if (node->queue.try_dequeue(value)) {
-        item = std::move(value);
+      if (node->queue.try_dequeue(item)) {
         return true;
       }
 
@@ -54,8 +55,7 @@ public:
       }
 
       node->queue.reset_threshold();
-      if (node->queue.try_dequeue(value)) {
-        item = std::move(value);
+      if (node->queue.try_dequeue(item)) {
         return true;
       }
 
@@ -76,12 +76,20 @@ private:
         continue;
       }
 
-      if (node->queue.try_enqueue(std::forward<U>(item))) {
+      // If finalization wins after a move, recover the input before retrying.
+      // A throwing recovery propagates; the segment still recycles its slot.
+      if (node->queue.try_store(
+              [&](T &slot) { slot = std::forward<U>(item); },
+              [&](T &slot) {
+                if constexpr (!std::is_lvalue_reference_v<U>) {
+                  item = std::move(slot);
+                }
+              })) {
         return;
       }
 
       std::unique_ptr<Node> newNode(new Node);
-      newNode->queue.try_enqueue(std::forward<U>(item));
+      // Link an empty segment so losing the link race cannot consume item.
 
       Node *expected = nullptr;
       if (node->next.compare_exchange_strong(expected, newNode.get(),
@@ -91,7 +99,6 @@ private:
                                      std::memory_order_release,
                                      std::memory_order_relaxed);
         newNode.release();
-        return;
       }
     }
   }
@@ -102,4 +109,4 @@ private:
 
 } // namespace weft
 
-#endif // WEF_LSCQ_HXX
+#endif // WEFT_LSCQ_HXX
