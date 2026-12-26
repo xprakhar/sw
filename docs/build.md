@@ -36,7 +36,8 @@ There is no versioned ABI promise and sanitizer builds are not installable
 packages.
 
 The same public headers are available in the source build and the installed
-package: include them as `<weft/greet.hxx>` and `<weft/cache_remap.hxx>`.
+package: `<weft/greet.hxx>`, `<weft/utils/cache_remap.hxx>`,
+`<weft/queue/scq.hxx>`, and `<weft/queue/lscq.hxx>`.
 `greet` writes and flushes a line to standard output, may propagate stream
 exceptions, and does not promise whole-line atomicity across concurrent
 callers. `CacheRemap` maps a ticket modulo the power-of-two capacity to a
@@ -62,8 +63,7 @@ qualification or a guarantee that a particular revision passed:
 | Linux x86-64 | GCC 13 | ASan, UBSan and TSan presets |
 
 The [standalone consumer](../tests/package/) compiles the installed headers,
-links the package, checks its output, and rejects visibility of the internal
-queue headers. CI builds the package with tests off before configuring the
+links the package, checks its output, and exercises both experimental queues. CI builds the package with tests off before configuring the
 consumer. The test suite covers empty/full behavior, rollover, segment growth
 and concurrent handoff; it is not a linearizability or progress proof. The
 experimental LSCQ concurrent producer/consumer test can stall, as observed
@@ -81,7 +81,8 @@ package on them. Windows MSVC ASan is available locally with its runtime on
 `PATH`; Windows UBSan/TSan, AArch64 sanitizer runs, and other OS/compiler
 combinations are not covered by this CI baseline.
 
-SCQ and LSCQ remain internal, with no supported lifetime, exception,
+SCQ and LSCQ are public for development use and remain experimental, with no
+stable lifetime, exception,
 thread-safety or lock-free contract. No C++23/26 adapter is shipped, so
 there is no supported adapter path to exercise yet. Future adapters must
 probe the actual library facility before enabling it; a compiler accepting

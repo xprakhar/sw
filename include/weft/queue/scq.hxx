@@ -1,4 +1,7 @@
-#include "../utils/cache_remap.hxx"
+#ifndef WEFT_SCQ_HXX
+#define WEFT_SCQ_HXX
+
+#include <weft/utils/cache_remap.hxx>
 
 #include <array>
 #include <atomic>
@@ -323,3 +326,5 @@ private:
 };
 
 } // namespace weft
+
+#endif // WEFT_SCQ_HXX
