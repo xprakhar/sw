@@ -113,16 +113,18 @@ public:
 
   auto enqueue(std::uint32_t index) noexcept
       -> std::conditional_t<CanFinalize, bool, void> {
-    for (;;) {
-      const auto tailValue = tickets.reserve_tail();
-      if constexpr (CanFinalize) {
+    if constexpr (CanFinalize) {
+      for (;;) {
+        const auto tailValue = tickets.reserve_tail();
         if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
           return false;
         }
-      }
-      if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
-        if constexpr (CanFinalize)
+        if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
           return true;
+        }
+      }
+    } else {
+      while (!try_enqueue(index)) {
       }
     }
   }
@@ -190,6 +192,16 @@ public:
   }
 
 private:
+  // Give focused index-queue tests access without exposing a one-ticket
+  // operation as part of the queue's working API.
+  template <std::size_t> friend struct SCQIndexQueueTestAccess;
+
+  bool try_enqueue(std::uint32_t index) noexcept
+    requires(!CanFinalize)
+  {
+    return enqueue_slot(tickets.reserve_tail() & SCQ_Tickets::TailMask, index);
+  }
+
   struct Cell {
     std::uint32_t index;
     std::uint32_t cycle;
@@ -344,7 +356,8 @@ public:
 private:
   template <typename, std::size_t> friend class LSCQ;
 
-  using Queue = _detail::SCQ_IndexQueue<Capacity, CanFinalize>;
+  using AllocationQueue = _detail::SCQ_IndexQueue<Capacity, CanFinalize>;
+  using FreeQueue = _detail::SCQ_IndexQueue<Capacity>;
 
   template <typename Store, typename Reject>
   bool try_store(Store store, Reject reject) noexcept(
@@ -380,8 +393,8 @@ private:
     return try_store(store, [](T &) noexcept {});
   }
 
-  Queue allocQueue;
-  Queue freeQueue;
+  AllocationQueue allocQueue;
+  FreeQueue freeQueue;
   std::array<T, Capacity> buffer;
 };
 
