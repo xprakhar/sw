@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <barrier>
+#include <concepts>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -39,6 +40,42 @@ concept CanMakeScopeGuard = requires(Callback &&callback) {
 // This translation unit includes SCQ before scope_guard.
 static_assert(!CanMakeScopeGuard<decltype([] {})>);
 static_assert(CanMakeScopeGuard<decltype([]() noexcept {})>);
+
+// The fixed-storage public API always reports Full/Empty using bool. The
+// internal index queue instead reports a failed enqueue only when sealable.
+template <typename Q>
+concept FinalizableQueue = requires(Q &queue) {
+  { queue.finalize() } noexcept -> std::same_as<void>;
+};
+
+template <typename Q, typename Result>
+concept IndexQueueAPI = requires(Q &queue, std::uint32_t &index) {
+  { queue.enqueue(index) } noexcept -> std::same_as<Result>;
+  { queue.dequeue(index) } noexcept -> std::same_as<bool>;
+  { queue.reset_threshold() } noexcept -> std::same_as<void>;
+};
+
+template <typename Q>
+concept IntSCQAPI = requires(Q &queue, int &item) {
+  { queue.try_enqueue(item) } noexcept -> std::same_as<bool>;
+  { queue.try_enqueue(1) } noexcept -> std::same_as<bool>;
+  { queue.try_emplace(1) } noexcept -> std::same_as<bool>;
+  { queue.try_dequeue(item) } noexcept -> std::same_as<bool>;
+  { queue.reset_threshold() } noexcept -> std::same_as<void>;
+};
+
+using NonFinalizableIndexQueue = weft::_detail::SCQ_IndexQueue<4>;
+using FinalizableIndexQueue = weft::_detail::SCQ_IndexQueue<4, true>;
+
+static_assert(IndexQueueAPI<NonFinalizableIndexQueue, void>);
+static_assert(IndexQueueAPI<FinalizableIndexQueue, bool>);
+static_assert(!FinalizableQueue<NonFinalizableIndexQueue>);
+static_assert(FinalizableQueue<FinalizableIndexQueue>);
+
+static_assert(IntSCQAPI<weft::SCQ<int, 4>>);
+static_assert(IntSCQAPI<weft::SCQ<int, 4, true>>);
+static_assert(!FinalizableQueue<weft::SCQ<int, 4>>);
+static_assert(FinalizableQueue<weft::SCQ<int, 4, true>>);
 
 TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
   weft::SCQ<int, 4> queue;
@@ -252,6 +289,36 @@ TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
   EXPECT_EQ(value, 2);
 }
 
+TEST(SCQTest, FinalizableQueueRetainsCapacityUntilFullFailureSealsIt) {
+  weft::SCQ<int, 2, true> queue;
+  int value = -1;
+
+  // Reaching capacity alone is not sealing: drain and refill without an
+  // unsuccessful enqueue.
+  for (int round = 0; round < 16; ++round) {
+    ASSERT_TRUE(queue.try_enqueue(2 * round));
+    ASSERT_TRUE(queue.try_enqueue(2 * round + 1));
+    ASSERT_TRUE(queue.try_dequeue(value));
+    EXPECT_EQ(value, 2 * round);
+    ASSERT_TRUE(queue.try_dequeue(value));
+    EXPECT_EQ(value, 2 * round + 1);
+    EXPECT_FALSE(queue.try_dequeue(value));
+  }
+
+  ASSERT_TRUE(queue.try_enqueue(100));
+  ASSERT_TRUE(queue.try_enqueue(101));
+  EXPECT_FALSE(queue.try_enqueue(102)); // Full seals the segment.
+  ASSERT_TRUE(queue.try_dequeue(value));
+  EXPECT_EQ(value, 100);
+  EXPECT_FALSE(queue.try_enqueue(103)); // A freed slot cannot reopen it.
+  ASSERT_TRUE(queue.try_dequeue(value));
+  EXPECT_EQ(value, 101);
+  EXPECT_FALSE(queue.try_dequeue(value));
+  queue.reset_threshold();
+  EXPECT_FALSE(queue.try_emplace(104));
+  EXPECT_FALSE(queue.try_dequeue(value));
+}
+
 TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
   constexpr int rounds = 128;
   weft::SCQ<int, 2> queue;
@@ -335,6 +402,59 @@ TEST(SCQIndexQueueTest, NonFinalizableEnqueuePublishesOnce) {
   std::uint32_t index = 0;
   ASSERT_TRUE(queue.dequeue(index));
   EXPECT_EQ(index, 42u);
+  EXPECT_FALSE(queue.dequeue(index));
+}
+
+TEST(SCQIndexQueueTest, FinalizationRejectsFurtherEnqueues) {
+  FinalizableIndexQueue queue;
+  ASSERT_TRUE(queue.enqueue(0));
+  ASSERT_TRUE(queue.enqueue(1));
+  queue.finalize();
+  queue.finalize(); // Idempotent.
+
+  EXPECT_FALSE(queue.enqueue(2));
+  std::uint32_t index = 0;
+  ASSERT_TRUE(queue.dequeue(index));
+  EXPECT_EQ(index, 0u);
+  EXPECT_FALSE(queue.enqueue(3));
+  ASSERT_TRUE(queue.dequeue(index));
+  EXPECT_EQ(index, 1u);
+  EXPECT_FALSE(queue.dequeue(index));
+  queue.reset_threshold();
+  EXPECT_FALSE(queue.enqueue(4));
+  EXPECT_FALSE(queue.dequeue(index));
+}
+
+TEST(SCQIndexQueueTest, FinalizingEmptyQueueRejectsFirstEnqueue) {
+  FinalizableIndexQueue queue;
+  queue.finalize();
+
+  std::uint32_t index = 0;
+  EXPECT_FALSE(queue.enqueue(0));
+  EXPECT_FALSE(queue.dequeue(index));
+  queue.reset_threshold();
+  EXPECT_FALSE(queue.enqueue(1));
+  EXPECT_FALSE(queue.dequeue(index));
+}
+
+TEST(SCQIndexQueueTest, FinalizableQueueReusesSlotsAcrossCycleRollover) {
+  using Access = weft::_detail::SCQIndexQueueTestAccess<2>;
+  weft::_detail::SCQ_IndexQueue<2, true> queue(true, Access::CycleMask - 1);
+
+  std::uint32_t index = Access::NilIndex;
+  for (std::uint32_t expected = 0; expected < 2 * Access::Capacity; ++expected) {
+    SCOPED_TRACE(expected);
+    ASSERT_TRUE(queue.enqueue(expected));
+    ASSERT_TRUE(queue.dequeue(index));
+    EXPECT_EQ(index, expected);
+  }
+  EXPECT_FALSE(queue.dequeue(index));
+
+  ASSERT_TRUE(queue.enqueue(42));
+  queue.finalize();
+  ASSERT_TRUE(queue.dequeue(index));
+  EXPECT_EQ(index, 42u);
+  EXPECT_FALSE(queue.enqueue(43));
   EXPECT_FALSE(queue.dequeue(index));
 }
 
