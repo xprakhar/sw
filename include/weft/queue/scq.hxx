@@ -3,9 +3,6 @@
 
 #include <weft/utils/cache_remap.hxx>
 
-#if __cplusplus >= 201703L
-#define WEFT_REQUIRE_NOEXCEPT_IN_CPP17
-#endif
 #include <weft/utils/scope_guard.hxx>
 
 #include <array>
