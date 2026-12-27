@@ -3,6 +3,11 @@
 
 #include <weft/utils/cache_remap.hxx>
 
+#if __cplusplus >= 201703L
+#define WEFT_REQUIRE_NOEXCEPT_IN_CPP17
+#endif
+#include <weft/utils/scope_guard.hxx>
+
 #include <array>
 #include <atomic>
 #include <bit>
@@ -74,7 +79,7 @@ private:
   alignas(CacheLineBytes) std::atomic<std::uint64_t> tail;
 };
 
-template <std::size_t Size, bool CanFinalize = false> struct SCQ_IndexQueue {
+template <std::size_t Size, bool CanFinalize = false> class SCQ_IndexQueue {
   static_assert(Size > 0, "SCQ size must be greater than zero");
   static_assert((Size & (Size - 1)) == 0, "SCQ size must be a power of two");
 
@@ -106,7 +111,8 @@ public:
     }
   }
 
-  bool publish(std::uint32_t index) noexcept {
+  auto enqueue(std::uint32_t index) noexcept
+      -> std::conditional_t<CanFinalize, bool, void> {
     for (;;) {
       const auto tailValue = tickets.reserve_tail();
       if constexpr (CanFinalize) {
@@ -115,33 +121,13 @@ public:
         }
       }
       if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
-        return true;
+        if constexpr (CanFinalize)
+          return true;
       }
     }
   }
 
-  void enqueue(std::uint32_t index) noexcept
-    requires(!CanFinalize)
-  {
-    publish(index);
-  }
-
-  bool try_enqueue(std::uint32_t index) noexcept {
-    const auto tailValue = tickets.reserve_tail();
-
-    if constexpr (CanFinalize) {
-      if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
-        return false; // Queue has been finalized
-      }
-    }
-
-    if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
-      return true; // Success
-    }
-    return false; // Queue is full
-  }
-
-  bool try_dequeue(std::uint32_t &index) noexcept {
+  bool dequeue(std::uint32_t &index) noexcept {
     if (threshold.load(std::memory_order_relaxed) <= 0) {
       return false; // Threshold reached
     }
@@ -193,7 +179,11 @@ public:
     }
   }
 
-  void finalize() noexcept { tickets.finalize(); }
+  void finalize() noexcept
+    requires(CanFinalize)
+  {
+    tickets.finalize();
+  }
 
   void reset_threshold() noexcept {
     threshold.store(Threshold, std::memory_order_seq_cst);
@@ -295,30 +285,33 @@ public:
   bool try_enqueue(const T &item) noexcept(std::is_nothrow_copy_assignable_v<T>)
     requires(std::is_copy_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept(std::is_nothrow_copy_assignable_v<T>) {
-      slot = item;
-    });
+    return try_store(
+        [&](T &slot) noexcept(std::is_nothrow_copy_assignable_v<T>) {
+          slot = item;
+        });
   }
 
   bool try_enqueue(T &&item) noexcept(std::is_nothrow_move_assignable_v<T>)
     requires(std::is_move_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept(std::is_nothrow_move_assignable_v<T>) {
-      slot = std::move(item);
-    });
+    return try_store(
+        [&](T &slot) noexcept(std::is_nothrow_move_assignable_v<T>) {
+          slot = std::move(item);
+        });
   }
 
   template <typename... Args>
   bool try_emplace(Args &&...args) noexcept(
       std::is_nothrow_constructible_v<T, Args...> &&
       std::is_nothrow_move_assignable_v<T>)
-    requires(std::is_constructible_v<T, Args...> && std::is_move_assignable_v<T>)
+    requires(std::is_constructible_v<T, Args...> &&
+             std::is_move_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept(
-                         std::is_nothrow_constructible_v<T, Args...> &&
-                         std::is_nothrow_move_assignable_v<T>) {
-      slot = T(std::forward<Args>(args)...);
-    });
+    return try_store(
+        [&](T &slot) noexcept(std::is_nothrow_constructible_v<T, Args...>
+                                  &&std::is_nothrow_move_assignable_v<T>) {
+          slot = T(std::forward<Args>(args)...);
+        });
   }
 
   void finalize() noexcept
@@ -335,10 +328,11 @@ public:
     requires(std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>)
   {
     std::uint32_t idx;
-    if (!allocQueue.try_dequeue(idx)) {
-      return false;
+    if (!allocQueue.dequeue(idx)) {
+      return false; // Empty
     }
-    SlotReturn recycle{freeQueue, idx};
+    const auto sg =
+        weft::make_scope_guard([&]() noexcept { freeQueue.enqueue(idx); });
     if constexpr (std::is_move_assignable_v<T>) {
       item = std::move(buffer[idx]);
     } else {
@@ -350,48 +344,44 @@ public:
 private:
   template <typename, std::size_t> friend class LSCQ;
 
-  using FreeQueue = _detail::SCQ_IndexQueue<Capacity>;
-  struct SlotReturn {
-    FreeQueue &queue;
-    std::uint32_t index;
-    bool active = true;
-
-    ~SlotReturn() noexcept {
-      if (active) {
-        queue.enqueue(index);
-      }
-    }
-  };
+  using Queue = _detail::SCQ_IndexQueue<Capacity, CanFinalize>;
 
   template <typename Store, typename Reject>
   bool try_store(Store store, Reject reject) noexcept(
       std::is_nothrow_invocable_v<Store &, T &> &&
       std::is_nothrow_invocable_v<Reject &, T &>) {
     std::uint32_t idx;
-    if (!freeQueue.try_dequeue(idx)) {
+    if (!freeQueue.dequeue(idx)) {
       if constexpr (CanFinalize) {
         allocQueue.finalize();
       }
       return false;
     }
 
-    SlotReturn recycle{freeQueue, idx};
+    auto sg =
+        weft::make_scope_guard([&]() noexcept { freeQueue.enqueue(idx); });
     store(buffer[idx]);
-    if (!allocQueue.publish(idx)) {
-      reject(buffer[idx]);
-      return false;
+
+    if constexpr (CanFinalize) {
+      if (!allocQueue.enqueue(idx)) {
+        reject(buffer[idx]);
+        return false;
+      }
+    } else {
+      allocQueue.enqueue(idx);
     }
-    recycle.active = false;
+    sg.dismiss();
     return true;
   }
 
   template <typename Store>
-  bool try_store(Store store) noexcept(std::is_nothrow_invocable_v<Store &, T &>) {
+  bool
+  try_store(Store store) noexcept(std::is_nothrow_invocable_v<Store &, T &>) {
     return try_store(store, [](T &) noexcept {});
   }
 
-  _detail::SCQ_IndexQueue<Capacity, CanFinalize> allocQueue;
-  FreeQueue freeQueue;
+  Queue allocQueue;
+  Queue freeQueue;
   std::array<T, Capacity> buffer;
 };
 

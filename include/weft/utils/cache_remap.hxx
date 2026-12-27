@@ -1,4 +1,5 @@
-#pragma once
+#ifndef WEFT_CACHE_REMAP_HXX
+#define WEFT_CACHE_REMAP_HXX
 
 #include <bit>
 #include <cstddef>
@@ -47,3 +48,5 @@ struct CacheRemap {
 };
 
 } // namespace weft
+
+#endif // WEFT_CACHE_REMAP_HXX

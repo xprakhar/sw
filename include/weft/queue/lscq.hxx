@@ -31,13 +31,26 @@ public:
   LSCQ(const LSCQ &) = delete;
   LSCQ &operator=(const LSCQ &) = delete;
 
-  void enqueue(const T &item) { enqueue_impl(item); }
+  void enqueue(const T &item) /* might allocate; can't be noexcept */
+    requires(std::is_copy_assignable_v<T>)
+  {
+    enqueue_impl(item);
+  }
 
-  void enqueue(T &&item) { enqueue_impl(std::move(item)); }
+  void enqueue(T &&item) /* might allocate; can't be noexcept */
+    requires(std::is_move_assignable_v<T>)
 
-  template <typename... Args> void emplace(Args &&...args) {
+  {
+    enqueue_impl(std::move(item));
+  }
+
+  template <typename... Args>
+  void emplace(Args &&...args) /* might allocate; can't be noexcept */
+    requires(std::is_constructible_v<T, Args...> &&
+             (std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>))
+  {
     T item(std::forward<Args>(args)...);
-    enqueue(std::move(item));
+    enqueue_impl(std::move(item));
   }
 
   bool try_dequeue(T &item) noexcept(SCQ<T, Capacity, true>::ExtractNoexcept)
@@ -66,7 +79,9 @@ public:
   }
 
 private:
-  template <typename U> void enqueue_impl(U &&item) {
+  template <typename U>
+  void
+  enqueue_impl(U &&item) /* this function allocates; thus can't be noexcept */ {
     for (;;) {
       Node *node = tail.load(std::memory_order_acquire);
       Node *next = node->next.load(std::memory_order_acquire);
@@ -109,4 +124,4 @@ private:
 
 } // namespace weft
 
-#endif // WEFT_LSCQ_HXX
+#endif // WEFT_LSCQ_HXX
