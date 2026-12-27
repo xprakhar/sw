@@ -12,8 +12,33 @@
 #include <utility>
 
 #include <weft/queue/scq.hxx>
+#include <weft/utils/scope_guard.hxx>
+
+namespace weft::_detail {
+template <std::size_t Size> struct SCQIndexQueueTestAccess {
+  using Queue = SCQ_IndexQueue<Size>;
+
+  static constexpr auto Capacity = Queue::Capacity;
+  static constexpr auto Threshold = Queue::Threshold;
+  static constexpr auto NilIndex = Queue::NilIndex;
+  static constexpr auto CycleMask = Queue::CycleMask;
+
+  static bool try_enqueue(Queue &queue, std::uint32_t index) noexcept {
+    return queue.try_enqueue(index);
+  }
+};
+} // namespace weft::_detail
 
 namespace {
+
+template <typename Callback>
+concept CanMakeScopeGuard = requires(Callback &&callback) {
+  weft::make_scope_guard(std::forward<Callback>(callback));
+};
+
+// This translation unit includes SCQ before scope_guard.
+static_assert(!CanMakeScopeGuard<decltype([] {})>);
+static_assert(CanMakeScopeGuard<decltype([]() noexcept {})>);
 
 TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
   weft::SCQ<int, 4> queue;
@@ -303,80 +328,93 @@ TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
   EXPECT_FALSE(queue.try_dequeue(value));
 }
 
+TEST(SCQIndexQueueTest, NonFinalizableEnqueuePublishesOnce) {
+  weft::_detail::SCQ_IndexQueue<2> queue;
+  queue.enqueue(42);
+
+  std::uint32_t index = 0;
+  ASSERT_TRUE(queue.dequeue(index));
+  EXPECT_EQ(index, 42u);
+  EXPECT_FALSE(queue.dequeue(index));
+}
+
 TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
   weft::_detail::SCQ_IndexQueue<4> queue(false);
   std::uint32_t index = 0;
   for (std::uint32_t expected = 0; expected < 4; ++expected) {
-    ASSERT_TRUE(queue.try_dequeue(index));
+    ASSERT_TRUE(queue.dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  EXPECT_FALSE(queue.try_dequeue(index));
+  EXPECT_FALSE(queue.dequeue(index));
 
   queue.enqueue(3);
-  ASSERT_TRUE(queue.try_dequeue(index));
+  ASSERT_TRUE(queue.dequeue(index));
   EXPECT_EQ(index, 3u);
 }
 
 TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
   using Queue = weft::_detail::SCQ_IndexQueue<2>;
+  using Access = weft::_detail::SCQIndexQueueTestAccess<2>;
   Queue queue;
-  for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
-    ASSERT_TRUE(queue.try_enqueue(index));
+  for (std::uint32_t index = 0; index < Access::Capacity; ++index) {
+    ASSERT_TRUE(Access::try_enqueue(queue, index));
   }
-  ASSERT_FALSE(queue.try_enqueue(0)); // First slot is still occupied.
+  ASSERT_FALSE(Access::try_enqueue(queue, 0)); // First slot is still occupied.
 
-  std::uint32_t index = Queue::NilIndex;
-  ASSERT_TRUE(queue.try_dequeue(index));
+  std::uint32_t index = Access::NilIndex;
+  ASSERT_TRUE(queue.dequeue(index));
   EXPECT_EQ(index, 0u);
   queue.enqueue(0); // Must skip the occupied slots before reusing slot zero.
 
-  for (std::uint32_t expected = 1; expected < Queue::Capacity; ++expected) {
-    ASSERT_TRUE(queue.try_dequeue(index));
+  for (std::uint32_t expected = 1; expected < Access::Capacity; ++expected) {
+    ASSERT_TRUE(queue.dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  ASSERT_TRUE(queue.try_dequeue(index));
+  ASSERT_TRUE(queue.dequeue(index));
   EXPECT_EQ(index, 0u);
-  EXPECT_FALSE(queue.try_dequeue(index));
+  EXPECT_FALSE(queue.dequeue(index));
 }
 
 TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
   using Queue = weft::_detail::SCQ_IndexQueue<2>;
+  using Access = weft::_detail::SCQIndexQueueTestAccess<2>;
   Queue queue;
-  for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
-    ASSERT_TRUE(queue.try_enqueue(index));
+  for (std::uint32_t index = 0; index < Access::Capacity; ++index) {
+    ASSERT_TRUE(Access::try_enqueue(queue, index));
   }
   // Leave more holes than one dequeue is allowed to scan.
-  for (std::size_t attempt = 0; attempt < Queue::Threshold + 2; ++attempt) {
-    ASSERT_FALSE(queue.try_enqueue(0));
+  for (std::size_t attempt = 0; attempt < Access::Threshold + 2; ++attempt) {
+    ASSERT_FALSE(Access::try_enqueue(queue, 0));
   }
 
-  std::uint32_t index = Queue::NilIndex;
-  for (std::uint32_t expected = 0; expected < Queue::Capacity; ++expected) {
-    ASSERT_TRUE(queue.try_dequeue(index));
+  std::uint32_t index = Access::NilIndex;
+  for (std::uint32_t expected = 0; expected < Access::Capacity; ++expected) {
+    ASSERT_TRUE(queue.dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  ASSERT_TRUE(queue.try_enqueue(7));
-  EXPECT_FALSE(queue.try_dequeue(index));
-  EXPECT_FALSE(queue.try_dequeue(index));
+  ASSERT_TRUE(Access::try_enqueue(queue, 7));
+  EXPECT_FALSE(queue.dequeue(index));
+  EXPECT_FALSE(queue.dequeue(index));
 
   queue.reset_threshold();
-  ASSERT_TRUE(queue.try_dequeue(index));
+  ASSERT_TRUE(queue.dequeue(index));
   EXPECT_EQ(index, 7u);
-  EXPECT_FALSE(queue.try_dequeue(index));
+  EXPECT_FALSE(queue.dequeue(index));
 }
 
 TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
   using Queue = weft::_detail::SCQ_IndexQueue<2>;
-  Queue queue(true, Queue::CycleMask - 1);
+  using Access = weft::_detail::SCQIndexQueueTestAccess<2>;
+  Queue queue(true, Access::CycleMask - 1);
 
-  std::uint32_t index = Queue::NilIndex;
-  for (std::uint32_t expected = 0; expected < 2 * Queue::Capacity; ++expected) {
+  std::uint32_t index = Access::NilIndex;
+  for (std::uint32_t expected = 0; expected < 2 * Access::Capacity; ++expected) {
     SCOPED_TRACE(expected);
-    ASSERT_TRUE(queue.try_enqueue(expected));
-    ASSERT_TRUE(queue.try_dequeue(index));
+    ASSERT_TRUE(Access::try_enqueue(queue, expected));
+    ASSERT_TRUE(queue.dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  EXPECT_FALSE(queue.try_dequeue(index));
+  EXPECT_FALSE(queue.dequeue(index));
 }
 
 TEST(SCQTicketsTest, CatchupPreservesAConcurrentFinalize) {

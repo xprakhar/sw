@@ -23,6 +23,10 @@ add_executable(cache_remap_test cache_remap_test.cc)
 target_link_libraries(cache_remap_test PRIVATE GTest::gtest_main weft)
 gtest_discover_tests(cache_remap_test)
 
+add_executable(scope_guard_test scope_guard_test.cc)
+target_link_libraries(scope_guard_test PRIVATE GTest::gtest_main weft)
+gtest_discover_tests(scope_guard_test)
+
 add_executable(scq_test scq_test.cc)
 target_link_libraries(scq_test PRIVATE GTest::gtest_main weft)
 gtest_discover_tests(scq_test PROPERTIES LABELS experimental-queue TIMEOUT 30)
