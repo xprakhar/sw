@@ -239,12 +239,8 @@ TEST(SCQTest, EnqueueAssignsWithoutCopyOrMoveConstruction) {
     int value = 0;
 
     AssignOnly() = default;
-    AssignOnly(const AssignOnly &) {
-      ADD_FAILURE() << "Unexpected copy construction";
-    }
-    AssignOnly(AssignOnly &&) {
-      ADD_FAILURE() << "Unexpected move construction";
-    }
+    AssignOnly(const AssignOnly &) = delete;
+    AssignOnly(AssignOnly &&) = delete;
     AssignOnly &operator=(const AssignOnly &) noexcept = default;
     AssignOnly &operator=(AssignOnly &&other) noexcept {
       value = std::exchange(other.value, 0);
