@@ -21,8 +21,8 @@ class test_access {
 public:
   template <std::size_t Size, bool Finalizable>
   using IndexQueue =
-      typename mpmc_queue<int, Size, Finalizable>::template internal_queue<
-          Finalizable>;
+      typename mpmc_queue<int, Size,
+                          Finalizable>::template internal_queue<Finalizable>;
 
   template <std::size_t Size, bool Finalizable>
   static auto &active_indices(mpmc_queue<int, Size, Finalizable> &queue) {
@@ -73,10 +73,8 @@ template struct TestMember<Buffer<false>, &IndexQueue::buffer_>;
 template struct TestMember<Buffer<true>, &FinalizableIndexQueue::buffer_>;
 template struct TestMember<Catchup, &FinalizableIndexQueue::catchup>;
 
-template <bool Finalizable>
-void seed_before_cycle_rollover(
-    weft::test_access::IndexQueue<2, Finalizable> &queue) {
-  using Queue = weft::test_access::IndexQueue<2, Finalizable>;
+template <bool Finalizable, typename Queue>
+void seed_before_cycle_rollover(Queue &queue) {
   const auto first_ticket =
       std::uint64_t{Queue::CYCLE_MASK} * Queue::INTERNAL_SIZE;
   (queue.*test_member(Head<Finalizable>{})).store(first_ticket);
@@ -552,7 +550,8 @@ TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
   (queue.*test_member(Tail<false>{})).fetch_add(1);
   ASSERT_TRUE(queue.push(0));
 
-  for (std::uint32_t expected = 1; expected < IndexQueue::INTERNAL_SIZE; ++expected) {
+  for (std::uint32_t expected = 1; expected < IndexQueue::INTERNAL_SIZE;
+       ++expected) {
     ASSERT_TRUE(queue.pop(index));
     EXPECT_EQ(index, expected);
   }
@@ -570,7 +569,8 @@ TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
   (queue.*test_member(Tail<false>{})).fetch_add(IndexQueue::DEQ_BUDGET + 2);
 
   std::uint32_t index = IndexQueue::NIL_VAL;
-  for (std::uint32_t expected = 0; expected < IndexQueue::INTERNAL_SIZE; ++expected) {
+  for (std::uint32_t expected = 0; expected < IndexQueue::INTERNAL_SIZE;
+       ++expected) {
     ASSERT_TRUE(queue.pop(index));
     EXPECT_EQ(index, expected);
   }

@@ -268,7 +268,7 @@ private:
       while (!tail_.compare_exchange_weak(
           expected, next_head | (expected & FINALIZE_BIT))) {
         next_head = head_.load();
-        if (expected >= next_head) {
+        if ((expected & TAIL_MASK) >= next_head) {
           break;
         }
       }
