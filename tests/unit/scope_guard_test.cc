@@ -1,5 +1,5 @@
 #include <weft/utils/scope_guard.hxx>
-#include <weft/queue/scq.hxx>
+#include <weft/queue/mpmc_queue.hxx>
 
 #include <gtest/gtest.h>
 
