@@ -8,8 +8,7 @@
 namespace weft {
 template <typename T, std::size_t RingSize = 64>
   requires(std::is_default_constructible_v<T> &&
-           ((std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>) ||
-            (std::is_move_constructible_v<T> && std::is_move_assignable_v<T>)))
+           (std::is_copy_assignable_v<T> || std::is_move_assignable_v<T>))
 class umpmc_queue {
   static_assert(RingSize > 0, "umpmc_queue size must be greater than zero");
   static_assert((RingSize & (RingSize - 1)) == 0,
@@ -81,8 +80,7 @@ public:
   }
 
 private:
-  template <typename U> void
-  push_impl(U &&item) /* this function allocates; thus can't be noexcept */ {
+  template <typename U> void push_impl(U &&item) {
     for (;;) {
       node *n = tail_.load(std::memory_order_acquire);
       node *next = n->next.load(std::memory_order_acquire);
@@ -98,17 +96,17 @@ private:
         return;
       }
 
-      std::unique_ptr<node> newNode(new node);
+      std::unique_ptr<node> new_node(new node);
       // Link an empty segment so losing the link race cannot consume item.
 
       node *expected = nullptr;
-      if (n->next.compare_exchange_strong(expected, newNode.get(),
+      if (n->next.compare_exchange_strong(expected, new_node.get(),
                                           std::memory_order_release,
                                           std::memory_order_relaxed)) {
-        tail_.compare_exchange_strong(n, newNode.get(),
+        tail_.compare_exchange_strong(n, new_node.get(),
                                       std::memory_order_release,
                                       std::memory_order_relaxed);
-        newNode.release();
+        new_node.release();
       }
     }
   }
