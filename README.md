@@ -15,16 +15,16 @@ infrastructure, not a released concurrency or async-I/O API.
 
 - **Bounded SCQ (Scalable Circular Queue):** A fixed-capacity ring with
   cache-line-aware slot mapping.
-  In the current prototype, a failed enqueue caused by a full queue seals it:
-  queued items can still be drained, but freeing slots does not allow new
-  enqueues. See [#25](https://github.com/xprakhar/sw/issues/25).
+  The standalone queue can reuse freed slots. The finalizable variant used for
+  linked segments seals on a failed enqueue when full; sealed segments can
+  still be drained. See [#25](https://github.com/xprakhar/sw/issues/25).
 - **Unbounded LSCQ (Linked SCQ):** A queue that grows by linking SCQ segments.
   The prototype does not reclaim those segments, even on destruction. See
   [#26](https://github.com/xprakhar/sw/issues/26).
 
-The experimental public headers are [SCQ](include/weft/queue/scq.hxx)
-and [LSCQ](include/weft/queue/lscq.hxx).
-The [GoogleTest suite](tests/unit/) covers FIFO behavior, concurrent handoff,
+The experimental queue headers are the [MPMC queue](include/weft/queue/mpmc_queue.hxx)
+and the [unbounded MPMC queue](include/weft/queue/umpmc_queue.hxx).
+The [GoogleTest suite](tests/) covers FIFO behavior, concurrent handoff,
 slot reuse and rollover, and growth across segments. These tests do not
 establish concurrent linearizability or production lock-free guarantees.
 
@@ -111,12 +111,35 @@ On Windows, use MSVC for `asan` and make the compiler's AddressSanitizer
 runtime DLL available on `PATH` when running tests. `ubsan` and `tsan` require
 a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
+### GenMC (local)
+
+On Linux or WSL, use the [runner](genmc/run-local.sh) to run the RC11 model
+checks, list them, or select a single test by its path relative to `genmc/`:
+
+```sh
+./genmc/run-local.sh
+./genmc/run-local.sh --list
+./genmc/run-local.sh queue/producer_consumer.cxx
+```
+
+Add each new test as a standalone `.cxx` file with its own `main()` under
+`genmc/`, grouped by component (such as `queue/`). Keep shared helpers in
+headers. The runner discovers tests recursively, runs each separately, and
+returns a nonzero status if any test fails.
+
+The runner was verified with GenMC v0.20.0 and does not require a Weft CMake
+build. It uses `genmc` from `PATH` or falls back to a sibling GenMC source
+build at `../genmc/RelWithDebInfo/bin/genmc`. Set `GENMC=/path/to/genmc` to
+override either location. These checks are not part of the default CTest or
+CI workflow.
+
 ## Project layout
 
 - [`include/`](include/) - public headers, including the experimental queues,
   cache slot-mapping utility, and sample greeting
 - [`src/`](src/) - library sources
-- [`tests/unit/`](tests/unit/) - GoogleTest unit and concurrency tests
+- [`tests/`](tests/) - GoogleTest unit and concurrency tests
+- [`genmc/`](genmc/) - local GenMC runner and model-checking tests
 - [`CMakePresets.json`](CMakePresets.json) - configure, build, and test presets
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for branch and commit conventions.

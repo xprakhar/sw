@@ -37,7 +37,7 @@ packages.
 
 The same public headers are available in the source build and the installed
 package: `<weft/greet.hxx>`, `<weft/utils/cache_remap.hxx>`,
-`<weft/queue/scq.hxx>`, and `<weft/queue/lscq.hxx>`.
+`<weft/queue/mpmc_queue.hxx>`, and `<weft/queue/umpmc_queue.hxx>`.
 `greet` writes and flushes a line to standard output, may propagate stream
 exceptions, and does not promise whole-line atomicity across concurrent
 callers. `CacheRemap` maps a ticket modulo the power-of-two capacity to a
