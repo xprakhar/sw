@@ -1,7 +1,7 @@
 #ifndef WEFT_UMPMC_QUEUE_HXX
 #define WEFT_UMPMC_QUEUE_HXX
 
-#include "mpmc_queue.hxx"
+#include "detail/mpmc_queue_impl.hxx"
 #include <cstddef>
 #include <memory>
 
@@ -15,7 +15,7 @@ class umpmc_queue {
                 "umpmc_queue size must be a power of two");
 
   struct node {
-    mpmc_queue<T, RingSize, true> queue;
+    detail::mpmc_queue<T, RingSize, true> queue;
     Atom<node *> next;
 
     node() : next(nullptr) {}

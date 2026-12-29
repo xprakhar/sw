@@ -9,7 +9,7 @@ namespace {
 
 using DefaultLayout = weft::CacheRemap<unsigned char, 2 * weft::CacheLineBytes>;
 static_assert(DefaultLayout::remap(1) == weft::CacheLineBytes);
-static_assert(alignof(weft::mpmc_queue<int, 32, false>) >=
+static_assert(alignof(weft::mpmc_queue<int, 32>) >=
               DefaultLayout::line_bytes);
 #if defined(__cpp_lib_hardware_interference_size)
 static_assert(
@@ -40,7 +40,7 @@ TEST(CacheRemapTest, VisitsEveryLineBeforeReusingOne) {
 }
 
 TEST(CacheRemapTest, MultiLineQueueReusesAllSlotsInOrder) {
-  weft::mpmc_queue<int, 32, false> queue;
+  weft::mpmc_queue<int, 32> queue;
   for (int base = 0; base < 256; base += 32) {
     for (int i = 0; i < 32; ++i) {
       ASSERT_TRUE(queue.push(base + i));

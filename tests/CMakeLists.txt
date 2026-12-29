@@ -1,52 +1,48 @@
 find_package(GTest CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 include(GoogleTest)
 
-# Discover tests with the same runtime environment used to run them.
+# Discovery must use the same sanitizer environment as the tests.
 if(WEFT_SANITIZER)
   set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
 endif()
 
-add_executable(
-  hello_test
-  hello_test.cc
-)
-target_link_libraries(
-  hello_test
-  PRIVATE
-    GTest::gtest_main
-    weft
-)
+function(weft_gtest target source labels)
+  add_executable(${target} "${source}")
+  target_link_libraries(${target} PRIVATE GTest::gtest_main weft Threads::Threads)
+  gtest_discover_tests(${target} PROPERTIES LABELS "${labels}" TIMEOUT 30 ${ARGN})
+endfunction()
 
-gtest_discover_tests(hello_test)
+weft_gtest(weft_hello_test unit/hello_test.cc "unit")
+weft_gtest(weft_cache_remap_test unit/utils/cache_remap_test.cc "unit")
+weft_gtest(weft_scope_guard_test unit/utils/scope_guard_test.cc "unit")
+weft_gtest(weft_mpmc_unit_test unit/queue/mpmc_queue_test.cc "bounded-queue")
+weft_gtest(weft_mpmc_concurrency_test concurrency/queue/mpmc_queue_test.cc
+           "bounded-queue")
+weft_gtest(weft_mpmc_history_test concurrency/queue/mpmc_history_test.cc
+           "bounded-queue")
 
-add_executable(cache_remap_test ${CMAKE_CURRENT_SOURCE_DIR}/utils/cache_remap_test.cc)
-target_link_libraries(cache_remap_test PRIVATE GTest::gtest_main weft)
-gtest_discover_tests(cache_remap_test)
-
-add_executable(scope_guard_test ${CMAKE_CURRENT_SOURCE_DIR}/utils/scope_guard_test.cc)
-target_link_libraries(scope_guard_test PRIVATE GTest::gtest_main weft)
-gtest_discover_tests(scope_guard_test)
-
-add_executable(scq_test ${CMAKE_CURRENT_SOURCE_DIR}/queue/mpmc_queue_test.cc)
-target_compile_definitions(scq_test PRIVATE DEBUG)
-target_link_libraries(scq_test PRIVATE GTest::gtest_main weft)
-gtest_discover_tests(scq_test PROPERTIES LABELS experimental-queue TIMEOUT 30)
-
-add_executable(
-  queue_test
-  ${CMAKE_CURRENT_SOURCE_DIR}/queue/umpmc_queue_test.cc
-)
-target_link_libraries(
-  queue_test
-  PRIVATE
-    GTest::gtest_main
-    weft
-)
-
-set(lscq_test_properties LABELS experimental-queue TIMEOUT 30)
+# These queues still retain segments. Keep leak suppression scoped to LSCQ,
+# and keep known non-gating stress separate from deterministic tests.
+set(lscq_properties)
 if(WEFT_SANITIZER STREQUAL "address" AND NOT WIN32)
-  # LSCQ deliberately retains all segments until reclamation lands (#26).
-  list(APPEND lscq_test_properties ENVIRONMENT_MODIFICATION
+  list(APPEND lscq_properties ENVIRONMENT_MODIFICATION
        "ASAN_OPTIONS=string_append::detect_leaks=0")
 endif()
-gtest_discover_tests(queue_test PROPERTIES ${lscq_test_properties})
+weft_gtest(weft_umpmc_unit_test unit/queue/umpmc_queue_test.cc
+           "unbounded-queue" ${lscq_properties})
+weft_gtest(weft_umpmc_stress_test concurrency/queue/umpmc_queue_stress_test.cc
+           "non-gating" ${lscq_properties})
+
+# Native smoke tests for positive GenMC models. The model checker runs these
+# same translation units independently; never run expected-failure controls
+# as normal native tests. pthread is only used on POSIX.
+if(UNIX)
+  foreach(model IN ITEMS producer_consumer recycle_handoff finalization mpmc_exact_once)
+    add_executable(weft_model_${model} "${PROJECT_SOURCE_DIR}/genmc/queue/${model}.cxx")
+    target_link_libraries(weft_model_${model} PRIVATE weft Threads::Threads)
+    target_compile_options(weft_model_${model} PRIVATE -UNDEBUG)
+    add_test(NAME model.${model} COMMAND weft_model_${model})
+    set_tests_properties(model.${model} PROPERTIES LABELS "bounded-queue" TIMEOUT 30)
+  endforeach()
+endif()

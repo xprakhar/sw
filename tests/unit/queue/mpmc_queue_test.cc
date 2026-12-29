@@ -15,7 +15,7 @@
 #include <weft/queue/mpmc_queue.hxx>
 #include <weft/utils/scope_guard.hxx>
 
-namespace weft {
+namespace weft::detail {
 
 class test_access {
 public:
@@ -28,58 +28,34 @@ public:
   static auto &active_indices(mpmc_queue<int, Size, Finalizable> &queue) {
     return queue.aq_;
   }
+
+  // Controlled access to seed states that would otherwise require billions
+  // of operations or a fragile race. No preprocessor-dependent class layout.
+  template <class Q> static auto &head(Q &q) { return q.head_; }
+  template <class Q> static auto &tail(Q &q) { return q.tail_; }
+  template <class Q> static auto &buffer(Q &q) { return q.buffer_; }
+  template <class Q>
+  static void catchup(Q &q, std::uint64_t tail, std::uint64_t head) {
+    q.catchup(tail, head);
+  }
 };
 
-} // namespace weft
+} // namespace weft::detail
 
 namespace {
 
-using IndexQueue = weft::test_access::IndexQueue<2, false>;
-using FinalizableIndexQueue = weft::test_access::IndexQueue<2, true>;
+using IndexQueue = weft::detail::test_access::IndexQueue<2, false>;
+using FinalizableIndexQueue = weft::detail::test_access::IndexQueue<2, true>;
 
-// Explicit instantiation permits access to private members without weakening
-// the production header's access controls. Use these only to seed states that
-// would otherwise require concurrent races or billions of operations.
-template <typename Tag, auto Member> struct TestMember {
-  friend typename Tag::Pointer test_member(Tag) { return Member; }
-};
+using Access = weft::detail::test_access;
 
-template <bool Finalizable> struct Head {
-  using Queue = weft::test_access::IndexQueue<2, Finalizable>;
-  using Pointer = weft::Atom<std::uint64_t> Queue::*;
-  friend Pointer test_member(Head);
-};
-template <bool Finalizable> struct Tail {
-  using Queue = weft::test_access::IndexQueue<2, Finalizable>;
-  using Pointer = weft::Atom<std::uint64_t> Queue::*;
-  friend Pointer test_member(Tail);
-};
-template <bool Finalizable> struct Buffer {
-  using Queue = weft::test_access::IndexQueue<2, Finalizable>;
-  using Cells = weft::Array<weft::Atom<std::uint64_t>, Queue::INTERNAL_SIZE>;
-  using Pointer = Cells Queue::*;
-  friend Pointer test_member(Buffer);
-};
-struct Catchup {
-  using Pointer = void (FinalizableIndexQueue::*)(std::uint64_t, std::uint64_t);
-  friend Pointer test_member(Catchup);
-};
-
-template struct TestMember<Head<false>, &IndexQueue::head_>;
-template struct TestMember<Head<true>, &FinalizableIndexQueue::head_>;
-template struct TestMember<Tail<false>, &IndexQueue::tail_>;
-template struct TestMember<Tail<true>, &FinalizableIndexQueue::tail_>;
-template struct TestMember<Buffer<false>, &IndexQueue::buffer_>;
-template struct TestMember<Buffer<true>, &FinalizableIndexQueue::buffer_>;
-template struct TestMember<Catchup, &FinalizableIndexQueue::catchup>;
-
-template <bool Finalizable, typename Queue>
+template <typename Queue>
 void seed_before_cycle_rollover(Queue &queue) {
   const auto first_ticket =
       std::uint64_t{Queue::CYCLE_MASK} * Queue::INTERNAL_SIZE;
-  (queue.*test_member(Head<Finalizable>{})).store(first_ticket);
-  (queue.*test_member(Tail<Finalizable>{})).store(first_ticket);
-  for (auto &cell : queue.*test_member(Buffer<Finalizable>{})) {
+  Access::head(queue).store(first_ticket);
+  Access::tail(queue).store(first_ticket);
+  for (auto &cell : Access::buffer(queue)) {
     // An empty queue starts with safe NIL cells in cycle zero.
     cell.fetch_or(std::uint64_t{Queue::CYCLE_MASK - 1} << 32);
   }
@@ -124,12 +100,17 @@ static_assert(IndexQueueAPI<FinalizableIndexQueue>);
 static_assert(!FinalizableQueue<IndexQueue>);
 static_assert(FinalizableQueue<FinalizableIndexQueue>);
 
+template <template <typename, std::uint64_t> class Queue>
+concept PublicQueueArity = requires { typename Queue<int, 4>; };
+static_assert(PublicQueueArity<weft::mpmc_queue>);
+static_assert(std::same_as<weft::mpmc_queue<int, 4>,
+                           weft::detail::mpmc_queue<int, 4, false>>);
 static_assert(IntSCQAPI<weft::mpmc_queue<int, 4>>);
-static_assert(IntSCQAPI<weft::mpmc_queue<int, 4, true>>);
+static_assert(IntSCQAPI<weft::detail::mpmc_queue<int, 4, true>>);
 static_assert(!FinalizableQueue<weft::mpmc_queue<int, 4>>);
-static_assert(!FinalizableQueue<weft::mpmc_queue<int, 4, true>>);
+static_assert(!FinalizableQueue<weft::detail::mpmc_queue<int, 4, true>>);
 static_assert(!ThresholdResettable<weft::mpmc_queue<int, 4>>);
-static_assert(ThresholdResettable<weft::mpmc_queue<int, 4, true>>);
+static_assert(ThresholdResettable<weft::detail::mpmc_queue<int, 4, true>>);
 
 TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
   weft::mpmc_queue<int, 4> queue;
@@ -137,7 +118,7 @@ TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
 
   EXPECT_FALSE(queue.pop(value));
   EXPECT_EQ(value, 42);
-  weft::test_access::active_indices(queue).reset_threshold();
+  weft::detail::test_access::active_indices(queue).reset_threshold();
   for (int attempt = 0; attempt < 16; ++attempt) {
     EXPECT_FALSE(queue.pop(value));
     EXPECT_EQ(value, 42);
@@ -323,10 +304,10 @@ TEST(SCQTest, EmplacesFromMultipleArguments) {
 }
 
 TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
-  weft::mpmc_queue<int, 4, true> queue;
+  weft::detail::mpmc_queue<int, 4, true> queue;
   ASSERT_TRUE(queue.push(1));
   ASSERT_TRUE(queue.push(2));
-  auto &indices = weft::test_access::active_indices(queue);
+  auto &indices = weft::detail::test_access::active_indices(queue);
   indices.finalize();
   indices.finalize();
 
@@ -349,7 +330,7 @@ TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
 }
 
 TEST(SCQTest, FinalizableQueueRetainsCapacityUntilFullFailureSealsIt) {
-  weft::mpmc_queue<int, 2, true> queue;
+  weft::detail::mpmc_queue<int, 2, true> queue;
   int value = -1;
 
   // Reaching capacity alone is not sealing: drain and refill without an
@@ -375,82 +356,6 @@ TEST(SCQTest, FinalizableQueueRetainsCapacityUntilFullFailureSealsIt) {
   EXPECT_FALSE(queue.pop(value));
   queue.reset_threshold();
   EXPECT_FALSE(queue.emplace(104));
-  EXPECT_FALSE(queue.pop(value));
-}
-
-TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
-  constexpr int rounds = 128;
-  weft::mpmc_queue<int, 2> queue;
-  ASSERT_TRUE(queue.push(0));
-  std::barrier phase(2);
-  std::array<bool, rounds> removed{};
-  std::array<int, rounds> values{};
-
-  std::thread consumer([&] {
-    for (int round = 0; round < rounds; ++round) {
-      phase.arrive_and_wait();
-      removed[round] = queue.pop(values[round]);
-      phase.arrive_and_wait();
-    }
-  });
-
-  for (int round = 0; round < rounds; ++round) {
-    SCOPED_TRACE(round);
-    // Append while the consumer removes the item published in the prior round.
-    // One slot is free at the start of every round, regardless of scheduling.
-    phase.arrive_and_wait();
-    EXPECT_TRUE(queue.push(round + 1));
-    phase.arrive_and_wait();
-  }
-  consumer.join();
-
-  for (int round = 0; round < rounds; ++round) {
-    SCOPED_TRACE(round);
-    EXPECT_TRUE(removed[round]);
-    EXPECT_EQ(values[round], round);
-  }
-  int value = -1;
-  ASSERT_TRUE(queue.pop(value));
-  EXPECT_EQ(value, rounds);
-  EXPECT_FALSE(queue.pop(value));
-}
-
-TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
-  constexpr int workers = 4;
-  constexpr int rounds = 64;
-  weft::mpmc_queue<int, workers> queue;
-  std::barrier phase(workers);
-  std::array<std::thread, workers> threads;
-  std::array<std::array<bool, workers>, rounds> inserted{};
-  std::array<std::array<bool, workers>, rounds> removed{};
-  std::array<std::array<int, workers>, rounds> values{};
-
-  for (int worker = 0; worker < workers; ++worker) {
-    threads[worker] = std::thread([&, worker] {
-      for (int round = 0; round < rounds; ++round) {
-        // Separate full-capacity production and consumption.
-        inserted[round][worker] = queue.push(round * workers + worker);
-        phase.arrive_and_wait();
-        removed[round][worker] = queue.pop(values[round][worker]);
-        phase.arrive_and_wait();
-      }
-    });
-  }
-  for (auto &thread : threads) {
-    thread.join();
-  }
-
-  for (int round = 0; round < rounds; ++round) {
-    SCOPED_TRACE(round);
-    std::sort(values[round].begin(), values[round].end());
-    for (int worker = 0; worker < workers; ++worker) {
-      SCOPED_TRACE(worker);
-      EXPECT_TRUE(inserted[round][worker]);
-      EXPECT_TRUE(removed[round][worker]);
-      EXPECT_EQ(values[round][worker], round * workers + worker);
-    }
-  }
-  int value = -1;
   EXPECT_FALSE(queue.pop(value));
 }
 
@@ -498,7 +403,7 @@ TEST(SCQIndexQueueTest, FinalizingEmptyQueueRejectsFirstEnqueue) {
 
 TEST(SCQIndexQueueTest, FinalizableQueueReusesSlotsAcrossCycleRollover) {
   FinalizableIndexQueue queue;
-  seed_before_cycle_rollover<true>(queue);
+  seed_before_cycle_rollover(queue);
 
   std::uint32_t index = IndexQueue::NIL_VAL;
   for (std::uint32_t expected = 0; expected < 2 * IndexQueue::INTERNAL_SIZE;
@@ -519,7 +424,7 @@ TEST(SCQIndexQueueTest, FinalizableQueueReusesSlotsAcrossCycleRollover) {
 }
 
 TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
-  weft::test_access::IndexQueue<4, false> queue(false);
+  weft::detail::test_access::IndexQueue<4, false> queue(false);
   std::uint32_t index = 0;
   for (std::uint32_t expected = 0; expected < 4; ++expected) {
     ASSERT_TRUE(queue.pop(index));
@@ -543,7 +448,7 @@ TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
   ASSERT_TRUE(queue.pop(index));
   EXPECT_EQ(index, 0u);
   // Leave the next ticket on an occupied cell so push must retry.
-  (queue.*test_member(Tail<false>{})).fetch_add(1);
+  Access::tail(queue).fetch_add(1);
   ASSERT_TRUE(queue.push(0));
 
   for (std::uint32_t expected = 1; expected < IndexQueue::INTERNAL_SIZE;
@@ -562,7 +467,7 @@ TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
     ASSERT_TRUE(queue.push(index));
   }
   // Leave more holes than one dequeue is allowed to scan.
-  (queue.*test_member(Tail<false>{})).fetch_add(IndexQueue::DEQ_BUDGET + 2);
+  Access::tail(queue).fetch_add(IndexQueue::DEQ_BUDGET + 2);
 
   std::uint32_t index = IndexQueue::NIL_VAL;
   for (std::uint32_t expected = 0; expected < IndexQueue::INTERNAL_SIZE;
@@ -582,7 +487,7 @@ TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
 
 TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
   IndexQueue queue;
-  seed_before_cycle_rollover<false>(queue);
+  seed_before_cycle_rollover(queue);
 
   std::uint32_t index = IndexQueue::NIL_VAL;
   for (std::uint32_t expected = 0; expected < 2 * IndexQueue::INTERNAL_SIZE;
@@ -597,28 +502,28 @@ TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
 
 TEST(SCQTicketsTest, CatchupPreservesAConcurrentFinalize) {
   FinalizableIndexQueue queue;
-  auto &head = queue.*test_member(Head<true>{});
-  auto &tail = queue.*test_member(Tail<true>{});
+  auto &head = Access::head(queue);
+  auto &tail = Access::tail(queue);
   const auto next_head = head.fetch_add(1) + 1;
   const auto observed_tail = tail.load();
 
   queue.finalize();
-  (queue.*test_member(Catchup{}))(observed_tail, next_head);
+  Access::catchup(queue, observed_tail, next_head);
   EXPECT_EQ(tail.load(), FinalizableIndexQueue::FINALIZE_BIT | next_head);
   EXPECT_EQ(tail.fetch_add(1), FinalizableIndexQueue::FINALIZE_BIT | next_head);
 }
 
 TEST(SCQTicketsTest, StaleCatchupDoesNotRewindAnAdvancedTail) {
   FinalizableIndexQueue queue;
-  auto &head = queue.*test_member(Head<true>{});
-  auto &tail = queue.*test_member(Tail<true>{});
+  auto &head = Access::head(queue);
+  auto &tail = Access::tail(queue);
   const auto next_head = head.fetch_add(1) + 1;
   const auto observed_tail = tail.load();
 
   // A producer can advance tail between the dequeuer's load and catch-up CAS.
   EXPECT_EQ(tail.fetch_add(1), observed_tail);
   EXPECT_EQ(tail.fetch_add(1), observed_tail + 1);
-  (queue.*test_member(Catchup{}))(observed_tail, next_head);
+  Access::catchup(queue, observed_tail, next_head);
   EXPECT_EQ(tail.load(), observed_tail + 2);
 }
 

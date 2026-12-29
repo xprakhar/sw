@@ -3,14 +3,15 @@ name: Build and test
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "main.**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  WEFT_CI_LSCQ_STRESS: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   portable:
@@ -58,7 +59,13 @@ jobs:
           Move-Item -LiteralPath build/stage -Destination build/relocated
           cmake -S tests/package -B build/consumer @generator -DCMAKE_TOOLCHAIN_FILE= "-DCMAKE_PREFIX_PATH=$PWD/build/relocated"
           cmake --build build/consumer --config Release --parallel
-          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error
+          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error --output-junit results.xml
+      - name: Archive relocated package candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: weft-package-${{ strategy.job-index }}
+          path: build/relocated/
+          if-no-files-found: error
       - name: Install Linux test dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -75,12 +82,27 @@ jobs:
                            '-DVCPKG_TARGET_TRIPLET=x64-windows')
           }
 
-          cmake -S . -B build/unit -G Ninja -DCMAKE_BUILD_TYPE=Debug @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
-          cmake --build build/unit --config Debug --parallel
-          ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -E "$env:WEFT_CI_LSCQ_STRESS"
+          foreach ($config in @('Debug', 'Release')) {
+            $build = "build/unit-$config"
+            cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
+            cmake --build $build --config $config --parallel
+            ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit results.xml
+          }
       - name: Report LSCQ concurrency stress result (non-gating)
         continue-on-error: true
-        run: ctest --test-dir build/unit --build-config Debug --output-on-failure --no-tests=error -R "$env:WEFT_CI_LSCQ_STRESS"
+        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$'
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tests-portable-${{ strategy.job-index }}
+          path: |
+            build/unit-*/results.xml
+            build/unit-*/Testing/Temporary/LastTest.log
+            build/consumer/Testing/Temporary/LastTest.log
+            build/consumer/results.xml
+          if-no-files-found: warn
 
   sanitizers:
     name: Linux x86-64 / GCC 13 / ${{ matrix.preset }}
@@ -111,15 +133,24 @@ jobs:
           cmake --build --preset "$WEFT_CI_PRESET" --parallel
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -E "$WEFT_CI_LSCQ_STRESS"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit results.xml
       - name: Report LSCQ concurrency stress result (non-gating)
         if: matrix.preset != 'tsan'
         continue-on-error: true
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -R "$WEFT_CI_LSCQ_STRESS"
-      - name: Run TSan tests for packaged code
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$'
+      - name: Run TSan for all bounded queues and utilities
         if: matrix.preset == 'tsan'
-        run: ctest --preset tsan --label-exclude '^experimental-queue$' --no-tests=error
-      - name: Report TSan findings in experimental queues (non-gating)
+        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit results.xml --no-tests=error
+      - name: Report TSan findings in unbounded queues (non-gating)
         if: matrix.preset == 'tsan'
         continue-on-error: true
-        run: ctest --preset tsan --label-regex '^experimental-queue$' --no-tests=error
+        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error
+      - name: Upload sanitizer reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tests-${{ matrix.preset }}
+          path: |
+            build/${{ matrix.preset }}/results.xml
+            build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
+          if-no-files-found: warn

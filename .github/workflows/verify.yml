@@ -1,0 +1,57 @@
+name: Formal verification (GenMC)
+
+on:
+  pull_request:
+  push:
+    branches: [main, "main.**"]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genmc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rc11:
+    name: GenMC v0.20.0 / RC11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Checkout pinned GenMC v0.20.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: MPI-SWS/genmc
+          ref: fab5bba7d9efaf76990227c2f59d62c11c7ea2a3
+          path: build/genmc-source
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 clang-19 llvm-19-dev libffi-dev zlib1g-dev libedit-dev ninja-build
+      - name: Build GenMC
+        run: |
+          cmake -S build/genmc-source -B build/genmc-tool -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
+          cmake --build build/genmc-tool --parallel 2
+          build/genmc-tool/bin/genmc --version
+      - name: Explore bounded RC11 models and negative control
+        env:
+          GENMC_TIMEOUT_SECONDS: '300'
+        run: |
+          export GENMC="$PWD/build/genmc-tool/bin/genmc"
+          ./genmc/run-local.sh
+      - name: Upload execution evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: genmc-rc11
+          path: build/genmc/logs/
+          if-no-files-found: warn

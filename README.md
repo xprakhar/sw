@@ -22,7 +22,8 @@ infrastructure, not a released concurrency or async-I/O API.
   The prototype does not reclaim those segments, even on destruction. See
   [#26](https://github.com/xprakhar/sw/issues/26).
 
-The experimental queue headers are the [MPMC queue](include/weft/queue/mpmc_queue.hxx)
+The bounded public API is `weft::mpmc_queue<T, Size>`; finalizable segment
+implementation is internal under `weft::detail`. The experimental public queue headers are the [MPMC queue](include/weft/queue/mpmc_queue.hxx)
 and the [unbounded MPMC queue](include/weft/queue/umpmc_queue.hxx).
 The [GoogleTest suite](tests/) covers FIFO behavior, concurrent handoff,
 slot reuse and rollover, and growth across segments. These tests do not
@@ -127,18 +128,21 @@ Add each new test as a standalone `.cxx` file with its own `main()` under
 headers. The runner discovers tests recursively, runs each separately, and
 returns a nonzero status if any test fails.
 
-The runner was verified with GenMC v0.20.0 and does not require a Weft CMake
-build. It uses `genmc` from `PATH` or falls back to a sibling GenMC source
+The runner targets GenMC v0.20.0 and does not require a Weft CMake build. It uses `genmc` from `PATH` or falls back to a sibling GenMC source
 build at `../genmc/RelWithDebInfo/bin/genmc`. Set `GENMC=/path/to/genmc` to
-override either location. These checks are not part of the default CTest or
-CI workflow.
+override either location. Positive models also run as native smoke tests on POSIX. The dedicated CI
+verification workflow builds pinned GenMC and gates on the positive models
+and an expected-failure RC11 control. See [verification](docs/verification.md)
+for the coverage and remaining proof obligations.
 
 ## Project layout
 
 - [`include/`](include/) - public headers, including the experimental queues,
   cache slot-mapping utility, and sample greeting
 - [`src/`](src/) - library sources
-- [`tests/`](tests/) - GoogleTest unit and concurrency tests
+- [`tests/unit/`](tests/unit/) - deterministic GoogleTest cases
+- [`tests/concurrency/`](tests/concurrency/) - native concurrent histories and stress
+- [`tests/package/`](tests/package/) - standalone installed-package consumer
 - [`genmc/`](genmc/) - local GenMC runner and model-checking tests
 - [`CMakePresets.json`](CMakePresets.json) - configure, build, and test presets
 

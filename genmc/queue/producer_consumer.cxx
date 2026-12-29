@@ -10,7 +10,7 @@ namespace {
 constexpr int payload = 42;
 
 struct TestState {
-  weft::mpmc_queue<int, 64, false> queue;
+  weft::mpmc_queue<int, 2> queue;
   bool consumed = false;
 };
 
