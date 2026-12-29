@@ -55,10 +55,10 @@ for name in "${cases[@]}"; do
   if [[ "$expectation" == pass ]]; then
     if (( status == 0 )) &&
        grep -Eq 'Number of complete executions explored: [1-9][0-9]*' "$log" &&
-       ! grep -Eq 'Error detected:|Assertion violation:' "$log"; then result=PASS; fi
+       ! grep -Eq '^Error( detected)?:|^Assertion violation:' "$log"; then result=PASS; fi
   elif (( status != 124 && status != 137 )) &&
-       grep -q 'Error detected: Safety violation' "$log" &&
-       grep -q 'Assertion violation: observed == 42' "$log"; then
+       grep -Eq '^Error( detected)?: Safety violation!?' "$log" &&
+       grep -Fxq 'Assertion violation: observed == 42' "$log"; then
     result=PASS
   fi
   if [[ "$result" == PASS ]]; then passed=$((passed+1)); else failed=$((failed+1)); fi

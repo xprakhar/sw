@@ -10,6 +10,7 @@
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include <weft/queue/mpmc_queue.hxx>
@@ -19,18 +20,13 @@ namespace weft::detail {
 
 class test_access {
 public:
-  template <std::size_t Size, bool Finalizable>
-  using IndexQueue =
-      typename mpmc_queue<int, Size,
-                          Finalizable>::template internal_queue<Finalizable>;
-
-  template <std::size_t Size, bool Finalizable>
+  template <std::uint64_t Size, bool Finalizable>
   static auto &active_indices(mpmc_queue<int, Size, Finalizable> &queue) {
     return queue.aq_;
   }
 
   // Controlled access to seed states that would otherwise require billions
-  // of operations or a fragile race. No preprocessor-dependent class layout.
+  // of operations or a fragile race.
   template <class Q> static auto &head(Q &q) { return q.head_; }
   template <class Q> static auto &tail(Q &q) { return q.tail_; }
   template <class Q> static auto &buffer(Q &q) { return q.buffer_; }
@@ -44,10 +40,16 @@ public:
 
 namespace {
 
-using IndexQueue = weft::detail::test_access::IndexQueue<2, false>;
-using FinalizableIndexQueue = weft::detail::test_access::IndexQueue<2, true>;
-
 using Access = weft::detail::test_access;
+
+// Deduce the type from the accessor so the test does not name a private
+// nested template through an alias, which Clang 18 rejects.
+template <std::uint64_t Size, bool Finalizable>
+using ActiveIndexQueue = std::remove_reference_t<decltype(Access::active_indices(
+    std::declval<weft::detail::mpmc_queue<int, Size, Finalizable> &>()))>;
+
+using IndexQueue = ActiveIndexQueue<2, false>;
+using FinalizableIndexQueue = ActiveIndexQueue<2, true>;
 
 template <typename Queue>
 void seed_before_cycle_rollover(Queue &queue) {
@@ -118,7 +120,7 @@ TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
 
   EXPECT_FALSE(queue.pop(value));
   EXPECT_EQ(value, 42);
-  weft::detail::test_access::active_indices(queue).reset_threshold();
+  Access::active_indices(queue).reset_threshold();
   for (int attempt = 0; attempt < 16; ++attempt) {
     EXPECT_FALSE(queue.pop(value));
     EXPECT_EQ(value, 42);
@@ -307,7 +309,7 @@ TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
   weft::detail::mpmc_queue<int, 4, true> queue;
   ASSERT_TRUE(queue.push(1));
   ASSERT_TRUE(queue.push(2));
-  auto &indices = weft::detail::test_access::active_indices(queue);
+  auto &indices = Access::active_indices(queue);
   indices.finalize();
   indices.finalize();
 
@@ -424,7 +426,7 @@ TEST(SCQIndexQueueTest, FinalizableQueueReusesSlotsAcrossCycleRollover) {
 }
 
 TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
-  weft::detail::test_access::IndexQueue<4, false> queue(false);
+  ActiveIndexQueue<4, false> queue(false);
   std::uint32_t index = 0;
   for (std::uint32_t expected = 0; expected < 4; ++expected) {
     ASSERT_TRUE(queue.pop(index));
