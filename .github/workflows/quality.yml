@@ -1,0 +1,87 @@
+name: Quality and benchmarks
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  schedule:
+    - cron: '13 3 * * 1'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: python
+
+concurrency:
+  group: quality-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clang-Format and Clang-Tidy / LLVM 18
+            task: static
+            category: analysis
+            timeout: 35
+          - name: Source coverage / LLVM 18
+            task: coverage
+            category: coverage
+            timeout: 30
+          - name: Google Benchmark / Clang 18
+            task: benchmark
+            category: benchmark
+            timeout: 20
+    env:
+      WEFT_EVIDENCE_KIND: ${{ matrix.category }}
+      WEFT_EVIDENCE_VARIANT: linux-x64-clang18
+      WEFT_EVIDENCE_COMPILER: Clang 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Record CI evidence context
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-start"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
+      - name: Test quality helper
+        run: |
+          import subprocess, sys
+          subprocess.run([sys.executable, ".github/scripts/test_quality.py"], check=True)
+      - name: Collect quality evidence
+        env:
+          WEFT_QUALITY_TASK: ${{ matrix.task }}
+        run: |
+          import os, subprocess, sys
+          subprocess.run([sys.executable, ".github/scripts/quality.py",
+                          os.environ["WEFT_QUALITY_TASK"]], check=True)
+      - name: Record CI outcome
+        if: always()
+        env:
+          WEFT_EVIDENCE_STATUS: ${{ job.status }}
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-end"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
+      - name: Upload quality evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: weft-${{ matrix.category }}-linux-x64-clang18-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
+          path: |
+            build/evidence/
+            build/quality/${{ matrix.category }}/
+            !build/quality/coverage/profiles/**
+            build/quality/*-build/CMakeFiles/CMakeConfigureLog.yaml
+            build/quality/benchmark-package/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
