@@ -16,8 +16,7 @@ namespace weft {
 
 template <typename T, std::uint64_t Size, bool Finalizable>
   requires(std::is_default_constructible_v<T> &&
-           ((std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>) ||
-            (std::is_move_constructible_v<T> && std::is_move_assignable_v<T>)))
+           (std::is_copy_assignable_v<T> || std::is_move_assignable_v<T>))
 class mpmc_queue {
   static_assert(Size > 0, "mpmc_queue size must be greater than zero");
   static_assert((Size & (Size - 1)) == 0,
@@ -127,6 +126,12 @@ private:
     requires(std::is_invocable_v<Store, T &>)
   {
     return push_impl(std::forward<Store>(store), [](T &) {});
+  }
+
+  inline void finalize() noexcept
+    requires(Finalizable)
+  {
+    aq_.finalize();
   }
 
   template <bool Fin> struct internal_queue {
