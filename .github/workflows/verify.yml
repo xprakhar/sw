@@ -1,0 +1,111 @@
+name: Formal verification (GenMC)
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genmc-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  rc11:
+    name: GenMC v0.20.0 / RC11${{ github.event_name == 'push' && ' (push)' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' (full)' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Record CI evidence context
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_KIND: genmc
+          WEFT_EVIDENCE_VARIANT: rc11
+          WEFT_EVIDENCE_COMPILER: GCC 14 / LLVM 19
+        run: |
+          ./.github/scripts/write-evidence.ps1
+      - name: Select GenMC suite
+        id: suite
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          suite=quick
+          case "$GITHUB_EVENT_NAME" in
+            schedule|workflow_dispatch)
+              suite=full
+              ;;
+            push)
+              if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+                suite=full
+              fi
+              ;;
+            pull_request)
+              # Compare the tested merge commit against its base parent. Treat
+              # renames as delete/add and fall back to full if the diff fails.
+              if ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+                  include/ src/ genmc/ cmake/ CMakeLists.txt CMakePresets.json \
+                  tests/CMakeLists.txt .gitattributes .github/workflows/verify.yml .github/scripts/; then
+                suite=full
+              fi
+              ;;
+          esac
+          echo "GenMC suite: $suite"
+          echo "name=$suite" >> "$GITHUB_OUTPUT"
+          printf 'suite=%s\nmodel=RC11\ntimeout_seconds=%s\n' "$suite" "$([[ "$suite" == full ]] && echo 1800 || echo 300)" > build/evidence/genmc-config.txt
+      - name: Checkout pinned GenMC v0.20.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: MPI-SWS/genmc
+          ref: fab5bba7d9efaf76990227c2f59d62c11c7ea2a3
+          path: build/genmc-source
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 clang-19 llvm-19-dev libffi-dev zlib1g-dev libedit-dev ninja-build
+      - name: Build GenMC
+        shell: bash
+        run: |
+          cmake -S build/genmc-source -B build/genmc-tool -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
+          cmake --build build/genmc-tool --parallel 2
+          build/genmc-tool/bin/genmc --version 2>&1 | tee build/evidence/genmc-version.txt
+          llvm-config-19 --version > build/evidence/llvm-version.txt
+      - name: Discover and explore RC11 models
+        env:
+          GENMC_SUITE: ${{ steps.suite.outputs.name }}
+        run: |
+          export GENMC="$PWD/build/genmc-tool/bin/genmc"
+          if [[ "$GENMC_SUITE" == full ]]; then
+            GENMC_TIMEOUT_SECONDS=1800 ./genmc/run-local.sh
+          else
+            GENMC_TIMEOUT_SECONDS=300 ./genmc/run-local.sh --quick
+          fi
+      - name: Record CI outcome
+        if: always()
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_STATUS: ${{ job.status }}
+        run: |
+          ./.github/scripts/write-evidence.ps1 -Finalize
+      - name: Upload execution evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: weft-genmc-rc11-${{ steps.suite.outputs.name || 'unknown' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
+          path: |
+            build/evidence/
+            build/genmc/logs/
+            build/genmc-tool/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
