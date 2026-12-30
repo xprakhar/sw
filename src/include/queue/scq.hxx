@@ -264,28 +264,26 @@ template <typename T, std::size_t Capacity> class SCQ {
 public:
   SCQ() : allocQueue(true), freeQueue(false) {}
 
-  bool try_enqueue(const T &item) noexcept { return try_emplace(item); }
+  bool try_enqueue(const T &item) noexcept
+    requires(std::is_nothrow_copy_assignable_v<T>)
+  {
+    return try_store([&](T &slot) noexcept { slot = item; });
+  }
 
-  bool try_enqueue(T &&item) noexcept { return try_emplace(std::move(item)); }
+  bool try_enqueue(T &&item) noexcept
+    requires(std::is_nothrow_move_assignable_v<T>)
+  {
+    return try_store([&](T &slot) noexcept { slot = std::move(item); });
+  }
 
   template <typename... Args>
   bool try_emplace(Args &&...args) noexcept
-    requires(std::is_nothrow_constructible_v<T, Args...>)
+    requires(std::is_nothrow_constructible_v<T, Args...> &&
+             std::is_nothrow_move_assignable_v<T>)
   {
-    std::uint32_t idx;
-    if (!freeQueue.try_dequeue(idx)) {
-      allocQueue.finalize();
-      return false; // Queue is full
-    }
-
-    buffer[idx] = T(std::forward<Args>(args)...);
-
-    if (!allocQueue.try_enqueue(idx)) {
-      freeQueue.enqueue(idx); // Do we even need rollback here? The queue is
-                              // finalized, so the item will never be dequeued.
-      return false;           // Queue was finalized, enqueuer was too late.
-    }
-    return true;
+    return try_store([&](T &slot) noexcept {
+      slot = T(std::forward<Args>(args)...);
+    });
   }
 
   bool try_dequeue(T &item) {
@@ -303,6 +301,23 @@ public:
   void reset_threshold() noexcept { allocQueue.reset_threshold(); }
 
 private:
+  template <typename Store> bool try_store(Store store) noexcept {
+    std::uint32_t idx;
+    if (!freeQueue.try_dequeue(idx)) {
+      allocQueue.finalize();
+      return false; // Queue is full
+    }
+
+    store(buffer[idx]);
+
+    if (!allocQueue.try_enqueue(idx)) {
+      freeQueue.enqueue(idx); // Do we even need rollback here? The queue is
+                              // finalized, so the item will never be dequeued.
+      return false;           // Queue was finalized, enqueuer was too late.
+    }
+    return true;
+  }
+
   _detail::SCQ_IndexQueue<Capacity> allocQueue;
   _detail::SCQ_IndexQueue<Capacity> freeQueue;
   std::array<T, Capacity> buffer;
