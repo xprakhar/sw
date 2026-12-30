@@ -50,7 +50,7 @@ public:
              (std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>))
   {
     T item(std::forward<Args>(args)...);
-    enqueue_impl(std::move(item));
+    enqueue(std::move(item));
   }
 
   bool try_dequeue(T &item) noexcept(SCQ<T, Capacity, true>::ExtractNoexcept)
