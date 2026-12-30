@@ -13,7 +13,7 @@
 
 namespace weft {
 
-template <typename T, std::uint64_t Size, bool Finalizable = false>
+template <typename T, std::uint64_t Size, bool Finalizable>
   requires(std::is_default_constructible_v<T> &&
            ((std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>) ||
             (std::is_move_constructible_v<T> && std::is_move_assignable_v<T>)))
