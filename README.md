@@ -31,6 +31,9 @@ establish concurrent linearizability or production lock-free guarantees.
 
 ## Build and verification baseline
 
+See [repository CI and verification infrastructure](docs/ci.md) for workflows,
+artifacts, and reusable GenMC controls.
+
 The relocatable CMake package, downstream-consumer smoke test, native
 Linux x86-64/AArch64 and Windows x86-64 CI, and ASan/UBSan/TSan presets are
 in place. See [build and coverage details](docs/build.md) and [the baseline
@@ -114,26 +117,33 @@ a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
 ### GenMC (local)
 
-On Linux or WSL, use the [runner](genmc/run-local.sh) to run the RC11 model
+On Linux or WSL, use the [runner](genmc/run-local.py) to run the RC11 model
 checks, list them, or select a single test by its path relative to `genmc/`:
 
 ```sh
-./genmc/run-local.sh
-./genmc/run-local.sh --list
-./genmc/run-local.sh queue/producer_consumer.cxx
+python3 genmc/run-local.py
+python3 genmc/run-local.py --list
+python3 genmc/run-local.py --quick
+python3 genmc/run-local.py --list-quick
+python3 genmc/run-local.py queue/producer_consumer.cxx
 ```
 
 Add each new test as a standalone `.cxx` file with its own `main()` under
 `genmc/`, grouped by component (such as `queue/`). Keep shared helpers in
 headers. The runner discovers tests recursively, runs each separately, and
-returns a nonzero status if any test fails.
+returns a nonzero status if any test fails. No registration is needed when a
+model is added, moved, renamed, or deleted.
 
 The runner targets GenMC v0.20.0 and does not require a Weft CMake build. It uses `genmc` from `PATH` or falls back to a sibling GenMC source
 build at `../genmc/RelWithDebInfo/bin/genmc`. Set `GENMC=/path/to/genmc` to
 override either location. Positive models also run as native smoke tests on POSIX. The dedicated CI
-verification workflow builds pinned GenMC and gates on the positive models
-and an expected-failure RC11 control. See [verification](docs/verification.md)
-for the coverage and remaining proof obligations.
+verification workflow builds pinned GenMC and runs the full suite on PRs
+that change production code, models, or verification tooling. Other PRs and
+non-default branch pushes run the quick suite. Default-branch pushes,
+manual dispatches and the weekly schedule run the full suite. Mark a slow model with
+`// GenMC tier: extended` to exclude it from the quick suite. Both suites upload
+commit- and run-tagged logs and DOT graphs for reported counterexamples, with a 90-day retention request. See
+[verification](docs/verification.md) for the evidence layout and coverage.
 
 ## Project layout
 

@@ -1,4 +1,5 @@
 // Two producers, two consumers; a racing pop may legitimately see Empty.
+// GenMC tier: extended
 #include "../../include/weft/queue/mpmc_queue.hxx"
 #include <assert.h>
 #include <pthread.h>

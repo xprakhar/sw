@@ -14,9 +14,8 @@ Explain when a failed enqueue can be retried.
 Refs #25
 ```
 
-The Git conventions check validates the branch name against the pull request's
-base branch and checks each commit introduced by the pull request. For `main`,
-use **Rebase and merge** to preserve the checked messages and linear history.
+Branch and commit naming are contributor guidelines, not a mandatory CI check.
+For `main`, use **Rebase and merge** to preserve linear history.
 
 
 ## Verification before review
@@ -24,6 +23,6 @@ use **Rebase and merge** to preserve the checked messages and linear history.
 Keep unit tests in `tests/unit`, concurrent history and stress tests in
 `tests/concurrency`, installed consumer tests in `tests/package`, and
 finite GenMC models in `genmc/<component>`. Run Debug and Release tests,
-the applicable sanitizer presets, and `./genmc/run-local.sh` on Linux/WSL.
+the applicable sanitizer presets, and `python3 genmc/run-local.py` on Linux/WSL.
 Document the failing assertion, execution trace, and tool version for any
 counterexample. See [verification](docs/verification.md).
