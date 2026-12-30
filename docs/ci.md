@@ -25,8 +25,8 @@ and model-checking failures remain failures.
 
 ## Evidence
 
-The five artifact categories are `weft-package-*`, `weft-tests-*`,
-`weft-sanitizer-*`, `weft-conventions-*`, and `weft-genmc-*`.
+The four artifact categories are `weft-package-*`, `weft-tests-*`,
+`weft-sanitizer-*`, and `weft-genmc-*`.
 Each upload requests 90 days of retention (subject to repository policy) and
 includes SHA, run ID and attempt, plus platform/compiler/linkage or suite as
 appropriate. Package candidates contain build context and compiler information
