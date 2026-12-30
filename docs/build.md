@@ -35,7 +35,8 @@ The install is relocatable with the default relative install directories.
 There is no versioned ABI promise and sanitizer builds are not installable
 packages.
 
-Only the sample `greet.hxx` and utility `cache_remap.hxx` are installed.
+The same public headers are available in the source build and the installed
+package: include them as `<weft/greet.hxx>` and `<weft/cache_remap.hxx>`.
 `greet` writes and flushes a line to standard output, may propagate stream
 exceptions, and does not promise whole-line atomicity across concurrent
 callers. `CacheRemap` maps a ticket modulo the power-of-two capacity to a
