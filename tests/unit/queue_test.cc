@@ -4,10 +4,10 @@
 #include <thread>
 #include <vector>
 
-#include "queue.hxx"
+#include "queue/lscq.hxx"
 
 TEST(LSCQTest, StoresMoreThanOneRingBuffer) {
-  sw::LSCQ<int, 4> queue;
+  weft::LSCQ<int, 4> queue;
 
   for (int i = 0; i < 100; ++i) {
     queue.enqueue(i);
@@ -28,7 +28,7 @@ TEST(LSCQTest, SupportsConcurrentProducersAndConsumers) {
   constexpr int perProducer = 1000;
   constexpr int total = producerCount * perProducer;
 
-  sw::LSCQ<int, 4> queue;
+  weft::LSCQ<int, 4> queue;
   std::vector<std::atomic<bool>> seen(total);
   for (auto &entry : seen) {
     entry.store(false, std::memory_order_relaxed);

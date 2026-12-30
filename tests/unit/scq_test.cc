@@ -10,12 +10,12 @@
 #include <thread>
 #include <utility>
 
-#include "queue.hxx"
+#include "queue/scq.hxx"
 
 namespace {
 
 TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
-  sw::SCQ<int, 4> queue;
+  weft::SCQ<int, 4> queue;
   int value = 42;
 
   EXPECT_EQ(queue.try_dequeue(value), -1);
@@ -32,7 +32,7 @@ TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
 }
 
 TEST(SCQTest, FullQueueRejectsOverflowAndDrainsInFIFOOrder) {
-  sw::SCQ<int, 4> queue;
+  weft::SCQ<int, 4> queue;
   for (int i = 0; i < 4; ++i) {
     ASSERT_EQ(queue.try_enqueue(i), 0);
   }
@@ -52,7 +52,7 @@ TEST(SCQTest, FullQueueRejectsOverflowAndDrainsInFIFOOrder) {
 }
 
 TEST(SCQTest, CapacityOneReusesItsSlotAcrossCycles) {
-  sw::SCQ<int, 1> queue;
+  weft::SCQ<int, 1> queue;
   for (int i = 0; i < 64; ++i) {
     SCOPED_TRACE(i);
     ASSERT_EQ(queue.try_enqueue(i), 0);
@@ -66,7 +66,7 @@ TEST(SCQTest, CapacityOneReusesItsSlotAcrossCycles) {
 
 TEST(SCQTest, MatchesFIFOModelAcrossMixedOperations) {
   constexpr std::size_t capacity = 8;
-  sw::SCQ<int, capacity> queue;
+  weft::SCQ<int, capacity> queue;
   std::deque<int> expected;
   std::mt19937 random(0x5C0);
 
@@ -99,17 +99,17 @@ TEST(SCQTest, MatchesFIFOModelAcrossMixedOperations) {
 }
 
 TEST(SCQTest, SupportsCopyAndMoveEnqueue) {
-  sw::SCQ<int, 2> copies;
+  weft::SCQ<int, 2> copies;
   const int input = 41;
-  copies.enqueue(input);
+  copies.try_enqueue(input);
   int number = -1;
   ASSERT_EQ(copies.try_dequeue(number), 0);
   EXPECT_EQ(number, input);
 
-  sw::SCQ<std::unique_ptr<int>, 2> moves;
+  weft::SCQ<std::unique_ptr<int>, 2> moves;
   auto owned = std::make_unique<int>(42);
   const int *address = owned.get();
-  moves.enqueue(std::move(owned));
+  moves.try_enqueue(std::move(owned));
   EXPECT_EQ(owned, nullptr);
   ASSERT_EQ(moves.try_enqueue(std::make_unique<int>(43)), 0);
 
@@ -121,7 +121,7 @@ TEST(SCQTest, SupportsCopyAndMoveEnqueue) {
 }
 
 TEST(SCQTest, EmplacesFromMultipleArguments) {
-  sw::SCQ<std::pair<int, int>, 2> queue;
+  weft::SCQ<std::pair<int, int>, 2> queue;
   ASSERT_EQ(queue.try_emplace(12, 34), 0);
   std::pair<int, int> value;
   ASSERT_EQ(queue.try_dequeue(value), 0);
@@ -129,7 +129,7 @@ TEST(SCQTest, EmplacesFromMultipleArguments) {
 }
 
 TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
-  sw::SCQ<int, 4> queue;
+  weft::SCQ<int, 4> queue;
   ASSERT_EQ(queue.try_enqueue(1), 0);
   ASSERT_EQ(queue.try_enqueue(2), 0);
   queue.finalize();
@@ -155,7 +155,7 @@ TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
 
 TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
   constexpr int rounds = 128;
-  sw::SCQ<int, 2> queue;
+  weft::SCQ<int, 2> queue;
   ASSERT_EQ(queue.try_enqueue(0), 0);
   std::barrier phase(2);
   std::array<int, rounds> removed{};
@@ -193,7 +193,7 @@ TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
 TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
   constexpr int workers = 4;
   constexpr int rounds = 64;
-  sw::SCQ<int, workers> queue;
+  weft::SCQ<int, workers> queue;
   std::barrier phase(workers);
   std::array<std::thread, workers> threads;
   std::array<std::array<int, workers>, rounds> inserted{};
@@ -230,7 +230,7 @@ TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
 }
 
 TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
-  sw::_detail::SCQ_IndexQueue<4> queue(false);
+  weft::_detail::SCQ_IndexQueue<4> queue(false);
   std::uint32_t index = 0;
   for (std::uint32_t expected = 0; expected < 4; ++expected) {
     ASSERT_EQ(queue.try_dequeue(index), 0);
@@ -244,7 +244,7 @@ TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
 }
 
 TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
-  using Queue = sw::_detail::SCQ_IndexQueue<2>;
+  using Queue = weft::_detail::SCQ_IndexQueue<2>;
   Queue queue;
   for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
     ASSERT_EQ(queue.try_enqueue(index), 0);
@@ -266,7 +266,7 @@ TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
 }
 
 TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
-  using Queue = sw::_detail::SCQ_IndexQueue<2>;
+  using Queue = weft::_detail::SCQ_IndexQueue<2>;
   Queue queue;
   for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
     ASSERT_EQ(queue.try_enqueue(index), 0);
@@ -292,7 +292,7 @@ TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
 }
 
 TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
-  using Queue = sw::_detail::SCQ_IndexQueue<2>;
+  using Queue = weft::_detail::SCQ_IndexQueue<2>;
   Queue queue(true, Queue::CycleMask - 1);
 
   std::uint32_t index = Queue::NilIndex;
@@ -306,7 +306,7 @@ TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
 }
 
 TEST(SCQTicketsTest, CatchupPreservesAConcurrentFinalize) {
-  using Tickets = sw::_detail::SCQ_Tickets;
+  using Tickets = weft::_detail::SCQ_Tickets;
   Tickets tickets(4, 4);
   const auto nextHead = tickets.reserve_head() + 1;
   const auto observedTail = tickets.current_tail();
@@ -318,7 +318,7 @@ TEST(SCQTicketsTest, CatchupPreservesAConcurrentFinalize) {
 }
 
 TEST(SCQTicketsTest, StaleCatchupDoesNotRewindAnAdvancedTail) {
-  sw::_detail::SCQ_Tickets tickets(4, 4);
+  weft::_detail::SCQ_Tickets tickets(4, 4);
   const auto nextHead = tickets.reserve_head() + 1;
   const auto observedTail = tickets.current_tail();
 

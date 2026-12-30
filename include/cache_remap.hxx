@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <new>
 
-namespace sw {
+namespace weft {
 
 // The target's recommended separation for independently written objects.
 // Use consistent CPU tuning flags across translation units sharing a layout.
@@ -20,10 +20,13 @@ inline constexpr std::size_t CacheLineBytes = [] {
 
 // Map a logical ticket to a physical slot in a power-of-two ring. Align the
 // backing array to LineBytes so that each row occupies one cache line.
-template <typename T, std::size_t Capacity, std::size_t LineBytes = CacheLineBytes>
+template <typename T, std::size_t Capacity,
+          std::size_t LineBytes = CacheLineBytes>
 struct CacheRemap {
-  static_assert(std::has_single_bit(Capacity), "Expected power-of-two capacity");
-  static_assert(std::has_single_bit(LineBytes), "Expected power-of-two line size");
+  static_assert(std::has_single_bit(Capacity),
+                "Expected power-of-two capacity");
+  static_assert(std::has_single_bit(LineBytes),
+                "Expected power-of-two line size");
 
   static constexpr std::size_t line_bytes = LineBytes;
 
@@ -43,4 +46,4 @@ struct CacheRemap {
   }
 };
 
-} // namespace sw
+} // namespace weft
