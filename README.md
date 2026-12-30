@@ -31,6 +31,9 @@ establish concurrent linearizability or production lock-free guarantees.
 
 ## Build and verification baseline
 
+See [repository CI and verification infrastructure](docs/ci.md) for workflows,
+artifacts, and reusable GenMC controls.
+
 The relocatable CMake package, downstream-consumer smoke test, native
 Linux x86-64/AArch64 and Windows x86-64 CI, and ASan/UBSan/TSan presets are
 in place. See [build and coverage details](docs/build.md) and [the baseline

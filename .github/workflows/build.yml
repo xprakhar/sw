@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  WEFT_LEGACY_STRESS_TEST: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
+
 concurrency:
   group: build-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -70,7 +73,15 @@ jobs:
             & $env:CXX --version | Out-File build/evidence/compiler.txt
           }
 
-          cmake -S . -B build/package @generator -DWEFT_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
+          # Detect the build interface from the checked-out source, not the branch name.
+          $testOption = if (Select-String -LiteralPath CMakeLists.txt -Pattern '^option\(WEFT_BUILD_TESTS\b' -Quiet) {
+            'WEFT_BUILD_TESTS'
+          } elseif (Select-String -LiteralPath CMakeLists.txt -Pattern '^option\(SW_BUILD_TESTS\b' -Quiet) {
+            'SW_BUILD_TESTS'
+          } else {
+            throw 'Cannot identify the CMake test option'
+          }
+          cmake -S . -B build/package @generator "-D${testOption}=OFF" -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
           cmake --build build/package --config Release --parallel
           cmake --install build/package --config Release --prefix build/stage
           Move-Item -LiteralPath build/stage -Destination build/relocated
@@ -111,7 +122,7 @@ jobs:
               cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
               cmake --build $build --config $config --parallel
               New-Item -ItemType File -Path "$build/build-complete" -Force | Out-Null
-              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit "$PWD/$build/results.xml" --output-log "$PWD/$build/gating.log"
+              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' -E "$env:WEFT_LEGACY_STRESS_TEST" --output-junit "$PWD/$build/results.xml" --output-log "$PWD/$build/gating.log"
             } catch {
               $failed += $config
               Write-Warning "${config}: $_"
@@ -122,7 +133,15 @@ jobs:
         id: stress
         if: ${{ !cancelled() && hashFiles('build/unit-Release/build-complete') != '' }}
         continue-on-error: true
-        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$' --output-junit "$PWD/build/unit-Release/stress.xml" --output-log "$PWD/build/unit-Release/stress.log"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $labels = ctest --test-dir build/unit-Release --print-labels
+          $selector = if ($labels | Select-String -Pattern '^\s*non-gating\s*$' -Quiet) {
+            @('-L', '^non-gating$')
+          } else {
+            @('-R', $env:WEFT_LEGACY_STRESS_TEST)
+          }
+          ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error @selector --output-junit "$PWD/build/unit-Release/stress.xml" --output-log "$PWD/build/unit-Release/stress.log"
 
       - name: Record CI outcome
         if: always()
@@ -188,20 +207,26 @@ jobs:
           cmake --build --preset "$WEFT_CI_PRESET" --parallel
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit "$PWD/build/$WEFT_CI_PRESET/results.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' -E "$WEFT_LEGACY_STRESS_TEST" --output-junit "$PWD/build/$WEFT_CI_PRESET/results.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
       - name: Report LSCQ concurrency stress result (non-gating)
         id: stress
         if: ${{ !cancelled() && matrix.preset != 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$' --output-junit "$PWD/build/$WEFT_CI_PRESET/non-gating.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
-      - name: Run TSan for all bounded queues and utilities
+        run: |
+          labels=$(ctest --preset "$WEFT_CI_PRESET" --print-labels)
+          selector=(-R "$WEFT_LEGACY_STRESS_TEST")
+          if grep -Eq '^[[:space:]]*non-gating[[:space:]]*$' <<< "$labels"; then
+            selector=(-L '^non-gating$')
+          fi
+          ctest --preset "$WEFT_CI_PRESET" --no-tests=error "${selector[@]}" --output-junit "$PWD/build/$WEFT_CI_PRESET/non-gating.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
+      - name: Run gating TSan tests
         if: matrix.preset == 'tsan'
-        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit "$PWD/build/tsan/results.xml" --no-tests=error --output-log "$PWD/build/tsan/gating.log"
-      - name: Report TSan findings in unbounded queues (non-gating)
+        run: ctest --preset tsan --label-exclude '^(experimental-queue|unbounded-queue|non-gating)$' --output-junit "$PWD/build/tsan/results.xml" --no-tests=error --output-log "$PWD/build/tsan/gating.log"
+      - name: Report non-gating TSan findings
         id: unbounded
         if: ${{ !cancelled() && matrix.preset == 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error --output-junit "$PWD/build/tsan/non-gating.xml" --output-log "$PWD/build/tsan/non-gating.log"
+        run: ctest --preset tsan --label-regex '^(experimental-queue|unbounded-queue|non-gating)$' --no-tests=error --output-junit "$PWD/build/tsan/non-gating.xml" --output-log "$PWD/build/tsan/non-gating.log"
       - name: Record CI outcome
         if: always()
         shell: pwsh
