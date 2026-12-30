@@ -172,13 +172,14 @@ private:
           threshold_{is_empty ? -1 : DEQ_BUDGET} {
       const auto zero = slot{true, 0, NIL_VAL};
       for (std::uint32_t slot_idx = 0; slot_idx != INTERNAL_SIZE; ++slot_idx) {
-        buffer_[Layout::remap(slot_idx)].store(uint64_t(zero));
+        buffer_[Layout::remap(slot_idx)].store(uint64_t(zero),
+                                               std::memory_order_relaxed);
       }
 
       if (!is_empty) {
         for (std::uint32_t slot_idx = 0; slot_idx != Size; ++slot_idx) {
           buffer_[Layout::remap(slot_idx)].store(
-              uint64_t(slot{true, 1, slot_idx}));
+              uint64_t(slot{true, 1, slot_idx}), std::memory_order_relaxed);
         }
         return;
       }
@@ -186,7 +187,7 @@ private:
 
     bool push(std::uint32_t index) noexcept {
       for (;;) {
-        const auto tail = tail_.fetch_add(1);
+        const auto tail = tail_.fetch_add(1, std::memory_order_acquire);
         const auto ticket = tail & TAIL_MASK;
         if constexpr (Fin) {
           if ((tail & FINALIZE_BIT) != 0) {
@@ -198,16 +199,17 @@ private:
         const auto cycle = cycle_for(ticket);
 
         for (;;) {
-          const auto packed = buffer_[slot_idx].load();
+          const auto packed = buffer_[slot_idx].load(std::memory_order_acquire);
           const auto s = slot{packed};
 
           if (!cycle_before(s.cycle, cycle) || s.value != NIL_VAL ||
-              (!s.is_safe && head_.load() > ticket))
+              (!s.is_safe && head_.load(std::memory_order_relaxed) > ticket))
             break;
 
           std::uint64_t expected = packed;
           if (buffer_[slot_idx].compare_exchange_strong(
-                  expected, uint64_t(slot{true, cycle, index}))) {
+                  expected, uint64_t(slot{true, cycle, index}),
+                  std::memory_order_release, std::memory_order_relaxed)) {
             reset_threshold();
             return true;
           }
@@ -216,21 +218,21 @@ private:
     }
 
     bool pop(std::uint32_t &out) noexcept {
-      if (threshold_.load() < 0)
+      if (threshold_.load(std::memory_order_relaxed) < 0)
         return false;
 
       for (;;) {
-        const auto ticket = head_.fetch_add(1);
+        const auto ticket = head_.fetch_add(1, std::memory_order_relaxed);
         const auto slot_idx = index_for(ticket);
         const auto cycle = cycle_for(ticket);
 
         for (;;) {
-          const auto packed = buffer_[slot_idx].load();
+          const auto packed = buffer_[slot_idx].load(std::memory_order_acquire);
           const auto s = slot{packed};
 
           if (s.cycle == cycle) {
-            const auto consumed =
-                buffer_[slot_idx].fetch_or(uint64_t(slot{false, 0, NIL_VAL}));
+            const auto consumed = buffer_[slot_idx].fetch_or(
+                uint64_t(slot{false, 0, NIL_VAL}), std::memory_order_release);
             out = slot{consumed}.value;
             return true;
           }
@@ -240,20 +242,21 @@ private:
           if (s.value == NIL_VAL)
             ns = slot{s.is_safe, cycle, s.value};
           if (cycle_before(s.cycle, cycle)) {
-            if (!buffer_[slot_idx].compare_exchange_strong(expected,
-                                                           uint64_t(ns))) {
+            if (!buffer_[slot_idx].compare_exchange_strong(
+                    expected, uint64_t(ns), std::memory_order_release,
+                    std::memory_order_relaxed)) {
               continue;
             }
           }
 
-          const auto tail = tail_.load();
+          const auto tail = tail_.load(std::memory_order_relaxed);
           if ((tail & TAIL_MASK) <= ticket + 1) {
             catchup(tail, ticket + 1);
-            threshold_.fetch_sub(1);
+            threshold_.fetch_sub(1, std::memory_order_relaxed);
             return false;
           }
 
-          if (threshold_.fetch_sub(1) <= 0)
+          if (threshold_.fetch_sub(1, std::memory_order_relaxed) <= 0)
             return false;
 
           break;
@@ -264,12 +267,12 @@ private:
     void finalize() noexcept
       requires(Fin)
     {
-      tail_.fetch_or(FINALIZE_BIT);
+      tail_.fetch_or(FINALIZE_BIT, std::memory_order_relaxed);
     }
 
     void reset_threshold() noexcept {
-      if (threshold_.load() != DEQ_BUDGET) {
-        threshold_.store(DEQ_BUDGET);
+      if (threshold_.load(std::memory_order_relaxed) != DEQ_BUDGET) {
+        threshold_.store(DEQ_BUDGET, std::memory_order_relaxed);
       }
     }
 
@@ -281,8 +284,9 @@ private:
     void catchup(std::uint64_t expected, std::uint64_t next_head) {
       // Retry on a tail change, not on a spurious CAS failure.
       while (!tail_.compare_exchange_strong(
-          expected, next_head | (expected & FINALIZE_BIT))) {
-        next_head = head_.load();
+          expected, next_head | (expected & FINALIZE_BIT),
+          std::memory_order_relaxed, std::memory_order_relaxed)) {
+        next_head = head_.load(std::memory_order_relaxed);
         if ((expected & TAIL_MASK) >= next_head) {
           break;
         }
