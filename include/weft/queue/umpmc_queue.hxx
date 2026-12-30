@@ -33,14 +33,13 @@ public:
   void push(const T &item)
     requires(std::is_copy_assignable_v<T>)
   {
-    push_impl(item);
+    emplace_impl(item);
   }
 
   void push(T &&item)
     requires(std::is_move_assignable_v<T>)
-
   {
-    push_impl(std::move(item));
+    emplace_impl(std::move(item));
   }
 
   template <typename... Args>
@@ -48,8 +47,8 @@ public:
     requires(std::is_constructible_v<T, Args...> &&
              (std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>))
   {
-    T item(std::forward<Args>(args)...);
-    push(std::move(item));
+    // Construct once so retries never forward constructor arguments again.
+    emplace_impl(T(std::forward<Args>(args)...));
   }
 
   bool pop(T &item) noexcept(std::is_move_assignable_v<T>
@@ -80,7 +79,7 @@ public:
   }
 
 private:
-  template <typename U> void push_impl(U &&item) {
+  template <typename U> void emplace_impl(U &&item) {
     for (;;) {
       node *n = tail_.load(std::memory_order_acquire);
       node *next = n->next.load(std::memory_order_acquire);
