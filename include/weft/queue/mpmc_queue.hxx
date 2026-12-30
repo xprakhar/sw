@@ -5,11 +5,12 @@
 #include "../utils/cache_remap.hxx"
 #include "../utils/scope_guard.hxx"
 
-#include <array>
-#include <atomic>
 #include <bit>
 #include <cstddef>
-#include <memory>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+#include <utility>
 
 namespace weft {
 
@@ -265,7 +266,8 @@ private:
 
   private:
     void catchup(std::uint64_t expected, std::uint64_t next_head) {
-      while (!tail_.compare_exchange_weak(
+      // Retry on a tail change, not on a spurious CAS failure.
+      while (!tail_.compare_exchange_strong(
           expected, next_head | (expected & FINALIZE_BIT))) {
         next_head = head_.load();
         if ((expected & TAIL_MASK) >= next_head) {
