@@ -36,8 +36,8 @@ the changes in the tested PR merge commit:
 
 | Suite | CI events | Models | Timeout per model |
 | --- | --- | --- | --- |
-| Quick | PRs without verification-sensitive changes; configured branch pushes | Unmarked models and all negative controls | 5 minutes |
-| Full | PRs with verification-sensitive changes; weekly schedule on the default branch; manual dispatch | All models, including extended cases | 30 minutes |
+| Quick | PRs without verification-sensitive changes; non-default branch pushes | Unmarked models and all negative controls | 5 minutes |
+| Full | PRs with verification-sensitive changes; default branch pushes; weekly schedule on the default branch; manual dispatch | All models, including extended cases | 30 minutes |
 
 Verification-sensitive changes include production sources and headers,
 GenMC models and runner code, CMake configuration and test registration, the

@@ -3,7 +3,7 @@ name: Build and test
 on:
   pull_request:
   push:
-    branches: [main, "main.**"]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -76,7 +76,11 @@ jobs:
           Move-Item -LiteralPath build/stage -Destination build/relocated
           cmake -S tests/package -B build/consumer @generator -DCMAKE_TOOLCHAIN_FILE= "-DCMAKE_PREFIX_PATH=$PWD/build/relocated"
           cmake --build build/consumer --config Release --parallel
-          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error --output-junit results.xml
+          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error --output-junit "$PWD/build/consumer/results.xml"
+      - name: Attach package provenance
+        run: |
+          Copy-Item -LiteralPath build/evidence/context.json -Destination build/relocated/BUILD-INFO.json
+          Copy-Item -LiteralPath build/evidence/compiler.txt -Destination build/relocated/COMPILER.txt
       - name: Archive relocated package candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -107,7 +111,7 @@ jobs:
               cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
               cmake --build $build --config $config --parallel
               New-Item -ItemType File -Path "$build/build-complete" -Force | Out-Null
-              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit results.xml --output-log "$PWD/$build/gating.log"
+              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit "$PWD/$build/results.xml" --output-log "$PWD/$build/gating.log"
             } catch {
               $failed += $config
               Write-Warning "${config}: $_"
@@ -118,7 +122,7 @@ jobs:
         id: stress
         if: ${{ !cancelled() && hashFiles('build/unit-Release/build-complete') != '' }}
         continue-on-error: true
-        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$' --output-junit stress.xml --output-log "$PWD/build/unit-Release/stress.log"
+        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$' --output-junit "$PWD/build/unit-Release/stress.xml" --output-log "$PWD/build/unit-Release/stress.log"
 
       - name: Record CI outcome
         if: always()
@@ -184,20 +188,20 @@ jobs:
           cmake --build --preset "$WEFT_CI_PRESET" --parallel
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit results.xml --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit "$PWD/build/$WEFT_CI_PRESET/results.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
       - name: Report LSCQ concurrency stress result (non-gating)
         id: stress
         if: ${{ !cancelled() && matrix.preset != 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$' --output-junit non-gating.xml --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$' --output-junit "$PWD/build/$WEFT_CI_PRESET/non-gating.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
       - name: Run TSan for all bounded queues and utilities
         if: matrix.preset == 'tsan'
-        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit results.xml --no-tests=error --output-log "$PWD/build/tsan/gating.log"
+        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit "$PWD/build/tsan/results.xml" --no-tests=error --output-log "$PWD/build/tsan/gating.log"
       - name: Report TSan findings in unbounded queues (non-gating)
         id: unbounded
         if: ${{ !cancelled() && matrix.preset == 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error --output-junit non-gating.xml --output-log "$PWD/build/tsan/non-gating.log"
+        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error --output-junit "$PWD/build/tsan/non-gating.xml" --output-log "$PWD/build/tsan/non-gating.log"
       - name: Record CI outcome
         if: always()
         shell: pwsh

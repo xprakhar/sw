@@ -136,7 +136,8 @@ build at `../genmc/RelWithDebInfo/bin/genmc`. Set `GENMC=/path/to/genmc` to
 override either location. Positive models also run as native smoke tests on POSIX. The dedicated CI
 verification workflow builds pinned GenMC and runs the full suite on PRs
 that change production code, models, or verification tooling. Other PRs and
-branch pushes run the quick suite. Mark a slow model with
+non-default branch pushes run the quick suite. Default-branch pushes,
+manual dispatches and the weekly schedule run the full suite. Mark a slow model with
 `// GenMC tier: extended` to exclude it from the quick suite. Both suites upload
 commit- and run-tagged logs and DOT graphs for reported counterexamples, with a 90-day retention request. See
 [verification](docs/verification.md) for the evidence layout and coverage.
