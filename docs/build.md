@@ -100,3 +100,23 @@ Use `cmake --preset release` for optimized tests; select CTest groups using
 The portable workflow uploads relocated package candidates after the installed
 consumer passes, along with JUnit and CTest logs. These are CI artifacts,
 not published releases.
+
+
+## CI artifacts
+
+All workflow evidence uses GitHub Actions artifact storage with a 90-day
+retention request (subject to repository policy). Names include the category,
+platform/toolchain or suite, tested SHA, run ID and attempt. Each report bundle
+contains context and job outcome metadata where the runner reaches those steps.
+Package candidates are uploaded only after the relocated consumer passes.
+Test and sanitizer bundles retain separate gating and non-gating CTest logs
+and JUnit reports, plus available CMake configure diagnostics. Failure evidence
+is uploaded even after a test or build failure when a runner is available.
+Cancelled or timed-out jobs may not reach upload. No container registry or
+external artifact server is necessary. Benchmark and coverage artifact categories
+are future work until corresponding reproducible workflows exist.
+
+Push workflows verify each delivered push head on main and main.* branches;
+a push containing multiple commits is not a separate run per intermediate
+commit. New pushes do not cancel older push runs. Superseded PR runs may be
+cancelled intentionally.

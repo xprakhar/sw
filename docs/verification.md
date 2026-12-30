@@ -41,7 +41,7 @@ the changes in the tested PR merge commit:
 
 Verification-sensitive changes include production sources and headers,
 GenMC models and runner code, CMake configuration and test registration, the
-GenMC workflow, and `.gitattributes`. Deletions and moves into or out of these
+GenMC workflow, CI scripts, and `.gitattributes`. Deletions and moves into or out of these
 paths also select the full suite. If the diff cannot be determined, CI runs
 the full suite.
 
@@ -86,7 +86,7 @@ and, if GenMC emits a graph for an error or warning, `execution.dot`. The TSV
 lists the graph path relative to the run directory, or shows `-` if none was
 produced (for example, on a compiler error). Graphviz can render it with
 `dot -Tsvg execution.dot -o execution.svg`. CI uploads the evidence even after
-a failed verification step, in `genmc-rc11-<suite>-<full-commit>` (the tested
+a failed verification step, in `weft-genmc-rc11-<suite>-<full-commit>-<run-id>-<attempt>` (the tested
 merge commit for PR runs). A timeout fails either suite but does not prove a
 bug. Any diagnostic graph GenMC already wrote is retained.
 
@@ -116,3 +116,7 @@ threshold replenishment and progress; add independent bounded history models,
 more wraps, payload exceptions, segment linking/draining and reclamation models.
 Require negative controls for each weakened synchronization edge and run
 benchmarks on x86-64 and AArch64. These are outstanding, not claimed complete.
+
+CI uses a 90-day retention request; evidence also includes workflow context,
+suite configuration, tool versions where available, and job outcome metadata.
+See [CI artifacts](build.md#ci-artifacts) for retention and cancellation limits.

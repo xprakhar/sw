@@ -138,7 +138,7 @@ verification workflow builds pinned GenMC and runs the full suite on PRs
 that change production code, models, or verification tooling. Other PRs and
 branch pushes run the quick suite. Mark a slow model with
 `// GenMC tier: extended` to exclude it from the quick suite. Both suites upload
-commit-tagged logs and DOT graphs for reported counterexamples. See
+commit- and run-tagged logs and DOT graphs for reported counterexamples, with a 90-day retention request. See
 [verification](docs/verification.md) for the evidence layout and coverage.
 
 ## Project layout

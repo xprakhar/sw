@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -23,18 +23,22 @@ jobs:
       matrix:
         include:
           - name: Linux x86-64 / GCC 13 / static
+            id: linux-x64-gcc13-static
             runner: ubuntu-24.04
             cxx: g++-13
             shared: 'OFF'
           - name: Linux x86-64 / Clang 18 / shared
+            id: linux-x64-clang18-shared
             runner: ubuntu-24.04
             cxx: clang++-18
             shared: 'ON'
           - name: Linux AArch64 / GCC 13 / static
+            id: linux-arm64-gcc13-static
             runner: ubuntu-24.04-arm
             cxx: g++-13
             shared: 'OFF'
           - name: Windows x86-64 / MSVC / shared
+            id: windows-x64-msvc-shared
             runner: windows-2025
             shared: 'ON'
     env:
@@ -47,11 +51,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Record CI evidence context
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_KIND: portable
+          WEFT_EVIDENCE_VARIANT: ${{ matrix.id }}
+          WEFT_EVIDENCE_COMPILER: ${{ matrix.cxx || 'MSVC' }}
+          WEFT_EVIDENCE_SHARED: ${{ matrix.shared }}
+        run: ./.github/scripts/write-evidence.ps1
       - name: Build, relocate and consume the package without test dependencies
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $generator = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
-          if ($IsWindows) { & ./.github/scripts/enter-msvc.ps1 }
+          if ($IsWindows) {
+            & ./.github/scripts/enter-msvc.ps1
+            (Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion | Out-File build/evidence/compiler.txt
+          } else {
+            & $env:CXX --version | Out-File build/evidence/compiler.txt
+          }
 
           cmake -S . -B build/package @generator -DWEFT_BUILD_TESTS=OFF -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
           cmake --build build/package --config Release --parallel
@@ -63,7 +80,8 @@ jobs:
       - name: Archive relocated package candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: weft-package-${{ strategy.job-index }}
+          name: weft-package-${{ matrix.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
           path: build/relocated/
           if-no-files-found: error
       - name: Install Linux test dependencies
@@ -82,23 +100,47 @@ jobs:
                            '-DVCPKG_TARGET_TRIPLET=x64-windows')
           }
 
+          $failed = @()
           foreach ($config in @('Debug', 'Release')) {
-            $build = "build/unit-$config"
-            cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
-            cmake --build $build --config $config --parallel
-            ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit results.xml
+            try {
+              $build = "build/unit-$config"
+              cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
+              cmake --build $build --config $config --parallel
+              New-Item -ItemType File -Path "$build/build-complete" -Force | Out-Null
+              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' --output-junit results.xml --output-log "$PWD/$build/gating.log"
+            } catch {
+              $failed += $config
+              Write-Warning "${config}: $_"
+            }
           }
+          if ($failed.Count) { throw "Unit test configurations failed: $failed" }
       - name: Report LSCQ concurrency stress result (non-gating)
+        id: stress
+        if: ${{ !cancelled() && hashFiles('build/unit-Release/build-complete') != '' }}
         continue-on-error: true
-        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$'
+        run: ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error -L '^non-gating$' --output-junit stress.xml --output-log "$PWD/build/unit-Release/stress.log"
 
+      - name: Record CI outcome
+        if: always()
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_STATUS: ${{ job.status }}
+          WEFT_EVIDENCE_NON_GATING: ${{ steps.stress.outcome }}
+        run: ./.github/scripts/write-evidence.ps1 -Finalize
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tests-portable-${{ strategy.job-index }}
+          name: weft-tests-${{ matrix.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
           path: |
+            build/evidence/
             build/unit-*/results.xml
+            build/unit-*/stress.xml
+            build/unit-*/*.log
+            build/unit-*/CMakeFiles/CMakeConfigureLog.yaml
+            build/package/CMakeFiles/CMakeConfigureLog.yaml
+            build/consumer/CMakeFiles/CMakeConfigureLog.yaml
             build/unit-*/Testing/Temporary/LastTest.log
             build/consumer/Testing/Temporary/LastTest.log
             build/consumer/results.xml
@@ -119,6 +161,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Record CI evidence context
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_KIND: sanitizer
+          WEFT_EVIDENCE_VARIANT: ${{ matrix.preset }}
+          WEFT_EVIDENCE_COMPILER: GCC 13
+        run: ./.github/scripts/write-evidence.ps1
       - name: Install GoogleTest
         run: |
           sudo apt-get update
@@ -128,29 +177,45 @@ jobs:
         # The GCC 13 runtime can collide with the runner kernel's default ASLR.
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Build with instrumentation
+        id: instrumented
         run: |
+          "$CXX" --version > build/evidence/compiler.txt
           cmake --preset "$WEFT_CI_PRESET" -DCMAKE_TOOLCHAIN_FILE=
           cmake --build --preset "$WEFT_CI_PRESET" --parallel
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit results.xml
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' --output-junit results.xml --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
       - name: Report LSCQ concurrency stress result (non-gating)
-        if: matrix.preset != 'tsan'
+        id: stress
+        if: ${{ !cancelled() && matrix.preset != 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$'
+        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -L '^non-gating$' --output-junit non-gating.xml --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
       - name: Run TSan for all bounded queues and utilities
         if: matrix.preset == 'tsan'
-        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit results.xml --no-tests=error
+        run: ctest --preset tsan --label-exclude '^(unbounded-queue|non-gating)$' --output-junit results.xml --no-tests=error --output-log "$PWD/build/tsan/gating.log"
       - name: Report TSan findings in unbounded queues (non-gating)
-        if: matrix.preset == 'tsan'
+        id: unbounded
+        if: ${{ !cancelled() && matrix.preset == 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error
+        run: ctest --preset tsan --label-regex '^(unbounded-queue|non-gating)$' --no-tests=error --output-junit non-gating.xml --output-log "$PWD/build/tsan/non-gating.log"
+      - name: Record CI outcome
+        if: always()
+        shell: pwsh
+        env:
+          WEFT_EVIDENCE_STATUS: ${{ job.status }}
+          WEFT_EVIDENCE_NON_GATING: ${{ steps.stress.outcome }} / ${{ steps.unbounded.outcome }}
+        run: ./.github/scripts/write-evidence.ps1 -Finalize
       - name: Upload sanitizer reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tests-${{ matrix.preset }}
+          name: weft-sanitizer-${{ matrix.preset }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
           path: |
+            build/evidence/
             build/${{ matrix.preset }}/results.xml
+            build/${{ matrix.preset }}/non-gating.xml
+            build/${{ matrix.preset }}/*.log
+            build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
             build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
           if-no-files-found: warn
