@@ -18,36 +18,36 @@ TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
   weft::SCQ<int, 4> queue;
   int value = 42;
 
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
   EXPECT_EQ(value, 42);
   queue.reset_threshold();
   for (int attempt = 0; attempt < 16; ++attempt) {
-    EXPECT_EQ(queue.try_dequeue(value), -1);
+    EXPECT_FALSE(queue.try_dequeue(value));
     EXPECT_EQ(value, 42);
   }
 
-  ASSERT_EQ(queue.try_enqueue(7), 0);
-  ASSERT_EQ(queue.try_dequeue(value), 0);
+  ASSERT_TRUE(queue.try_enqueue(7));
+  ASSERT_TRUE(queue.try_dequeue(value));
   EXPECT_EQ(value, 7);
 }
 
 TEST(SCQTest, FullQueueRejectsOverflowAndDrainsInFIFOOrder) {
   weft::SCQ<int, 4> queue;
   for (int i = 0; i < 4; ++i) {
-    ASSERT_EQ(queue.try_enqueue(i), 0);
+    ASSERT_TRUE(queue.try_enqueue(i));
   }
-  EXPECT_EQ(queue.try_enqueue(4), -1);
+  EXPECT_FALSE(queue.try_enqueue(4));
 
   int value = -1;
   for (int i = 0; i < 4; ++i) {
-    ASSERT_EQ(queue.try_dequeue(value), 0);
+    ASSERT_TRUE(queue.try_dequeue(value));
     EXPECT_EQ(value, i);
   }
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 
   // Overflow seals the allocation queue; releasing slots does not reopen it.
-  EXPECT_EQ(queue.try_enqueue(5), -1);
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_enqueue(5));
+  EXPECT_FALSE(queue.try_dequeue(value));
   EXPECT_EQ(value, 3);
 }
 
@@ -55,11 +55,11 @@ TEST(SCQTest, CapacityOneReusesItsSlotAcrossCycles) {
   weft::SCQ<int, 1> queue;
   for (int i = 0; i < 64; ++i) {
     SCOPED_TRACE(i);
-    ASSERT_EQ(queue.try_enqueue(i), 0);
+    ASSERT_TRUE(queue.try_enqueue(i));
     int value = -1;
-    ASSERT_EQ(queue.try_dequeue(value), 0);
+    ASSERT_TRUE(queue.try_dequeue(value));
     EXPECT_EQ(value, i);
-    EXPECT_EQ(queue.try_dequeue(value), -1);
+    EXPECT_FALSE(queue.try_dequeue(value));
     EXPECT_EQ(value, i);
   }
 }
@@ -74,15 +74,15 @@ TEST(SCQTest, MatchesFIFOModelAcrossMixedOperations) {
     SCOPED_TRACE(step);
     // Fill all slots, but leave the overflow/finalization path to its own test.
     if (expected.size() < capacity && (random() & 1u) != 0) {
-      ASSERT_EQ(queue.try_enqueue(step), 0);
+      ASSERT_TRUE(queue.try_enqueue(step));
       expected.push_back(step);
     } else {
       int value = -1;
       if (expected.empty()) {
-        EXPECT_EQ(queue.try_dequeue(value), -1);
+        EXPECT_FALSE(queue.try_dequeue(value));
         EXPECT_EQ(value, -1);
       } else {
-        ASSERT_EQ(queue.try_dequeue(value), 0);
+        ASSERT_TRUE(queue.try_dequeue(value));
         EXPECT_EQ(value, expected.front());
         expected.pop_front();
       }
@@ -91,74 +91,74 @@ TEST(SCQTest, MatchesFIFOModelAcrossMixedOperations) {
 
   for (int item : expected) {
     int value = -1;
-    ASSERT_EQ(queue.try_dequeue(value), 0);
+    ASSERT_TRUE(queue.try_dequeue(value));
     EXPECT_EQ(value, item);
   }
   int value = -1;
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 }
 
 TEST(SCQTest, SupportsCopyAndMoveEnqueue) {
   weft::SCQ<int, 2> copies;
   const int input = 41;
-  copies.try_enqueue(input);
+  ASSERT_TRUE(copies.try_enqueue(input));
   int number = -1;
-  ASSERT_EQ(copies.try_dequeue(number), 0);
+  ASSERT_TRUE(copies.try_dequeue(number));
   EXPECT_EQ(number, input);
 
   weft::SCQ<std::unique_ptr<int>, 2> moves;
   auto owned = std::make_unique<int>(42);
   const int *address = owned.get();
-  moves.try_enqueue(std::move(owned));
+  ASSERT_TRUE(moves.try_enqueue(std::move(owned)));
   EXPECT_EQ(owned, nullptr);
-  ASSERT_EQ(moves.try_enqueue(std::make_unique<int>(43)), 0);
+  ASSERT_TRUE(moves.try_enqueue(std::make_unique<int>(43)));
 
-  ASSERT_EQ(moves.try_dequeue(owned), 0);
+  ASSERT_TRUE(moves.try_dequeue(owned));
   EXPECT_EQ(owned.get(), address);
-  ASSERT_EQ(moves.try_dequeue(owned), 0);
+  ASSERT_TRUE(moves.try_dequeue(owned));
   ASSERT_NE(owned, nullptr);
   EXPECT_EQ(*owned, 43);
 }
 
 TEST(SCQTest, EmplacesFromMultipleArguments) {
   weft::SCQ<std::pair<int, int>, 2> queue;
-  ASSERT_EQ(queue.try_emplace(12, 34), 0);
+  ASSERT_TRUE(queue.try_emplace(12, 34));
   std::pair<int, int> value;
-  ASSERT_EQ(queue.try_dequeue(value), 0);
+  ASSERT_TRUE(queue.try_dequeue(value));
   EXPECT_EQ(value, std::make_pair(12, 34));
 }
 
 TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
   weft::SCQ<int, 4> queue;
-  ASSERT_EQ(queue.try_enqueue(1), 0);
-  ASSERT_EQ(queue.try_enqueue(2), 0);
+  ASSERT_TRUE(queue.try_enqueue(1));
+  ASSERT_TRUE(queue.try_enqueue(2));
   queue.finalize();
   queue.finalize();
 
   // More failures than the number of free slots exercise index recycling.
   for (int attempt = 0; attempt < 8; ++attempt) {
-    EXPECT_EQ(queue.try_enqueue(3), -1);
+    EXPECT_FALSE(queue.try_enqueue(3));
   }
 
   int value = -1;
-  ASSERT_EQ(queue.try_dequeue(value), 0);
+  ASSERT_TRUE(queue.try_dequeue(value));
   EXPECT_EQ(value, 1);
-  ASSERT_EQ(queue.try_dequeue(value), 0);
+  ASSERT_TRUE(queue.try_dequeue(value));
   EXPECT_EQ(value, 2);
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 
   queue.reset_threshold();
-  EXPECT_EQ(queue.try_enqueue(4), -1);
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_enqueue(4));
+  EXPECT_FALSE(queue.try_dequeue(value));
   EXPECT_EQ(value, 2);
 }
 
 TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
   constexpr int rounds = 128;
   weft::SCQ<int, 2> queue;
-  ASSERT_EQ(queue.try_enqueue(0), 0);
+  ASSERT_TRUE(queue.try_enqueue(0));
   std::barrier phase(2);
-  std::array<int, rounds> removed{};
+  std::array<bool, rounds> removed{};
   std::array<int, rounds> values{};
 
   std::thread consumer([&] {
@@ -174,20 +174,20 @@ TEST(SCQTest, ConcurrentHandoffPreservesFIFOOrder) {
     // Append while the consumer removes the item published in the prior round.
     // One slot is free at the start of every round, regardless of scheduling.
     phase.arrive_and_wait();
-    EXPECT_EQ(queue.try_enqueue(round + 1), 0);
+    EXPECT_TRUE(queue.try_enqueue(round + 1));
     phase.arrive_and_wait();
   }
   consumer.join();
 
   for (int round = 0; round < rounds; ++round) {
     SCOPED_TRACE(round);
-    EXPECT_EQ(removed[round], 0);
+    EXPECT_TRUE(removed[round]);
     EXPECT_EQ(values[round], round);
   }
   int value = -1;
-  ASSERT_EQ(queue.try_dequeue(value), 0);
+  ASSERT_TRUE(queue.try_dequeue(value));
   EXPECT_EQ(value, rounds);
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 }
 
 TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
@@ -196,8 +196,8 @@ TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
   weft::SCQ<int, workers> queue;
   std::barrier phase(workers);
   std::array<std::thread, workers> threads;
-  std::array<std::array<int, workers>, rounds> inserted{};
-  std::array<std::array<int, workers>, rounds> removed{};
+  std::array<std::array<bool, workers>, rounds> inserted{};
+  std::array<std::array<bool, workers>, rounds> removed{};
   std::array<std::array<int, workers>, rounds> values{};
 
   for (int worker = 0; worker < workers; ++worker) {
@@ -218,28 +218,29 @@ TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
 
   for (int round = 0; round < rounds; ++round) {
     SCOPED_TRACE(round);
-    EXPECT_EQ(inserted[round], (std::array<int, workers>{}));
-    EXPECT_EQ(removed[round], (std::array<int, workers>{}));
     std::sort(values[round].begin(), values[round].end());
     for (int worker = 0; worker < workers; ++worker) {
+      SCOPED_TRACE(worker);
+      EXPECT_TRUE(inserted[round][worker]);
+      EXPECT_TRUE(removed[round][worker]);
       EXPECT_EQ(values[round][worker], round * workers + worker);
     }
   }
   int value = -1;
-  EXPECT_EQ(queue.try_dequeue(value), -1);
+  EXPECT_FALSE(queue.try_dequeue(value));
 }
 
 TEST(SCQIndexQueueTest, SeededQueueContainsEachIndexExactlyOnce) {
   weft::_detail::SCQ_IndexQueue<4> queue(false);
   std::uint32_t index = 0;
   for (std::uint32_t expected = 0; expected < 4; ++expected) {
-    ASSERT_EQ(queue.try_dequeue(index), 0);
+    ASSERT_TRUE(queue.try_dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  EXPECT_EQ(queue.try_dequeue(index), -1);
+  EXPECT_FALSE(queue.try_dequeue(index));
 
   queue.enqueue(3);
-  ASSERT_EQ(queue.try_dequeue(index), 0);
+  ASSERT_TRUE(queue.try_dequeue(index));
   EXPECT_EQ(index, 3u);
 }
 
@@ -247,48 +248,48 @@ TEST(SCQIndexQueueTest, RetriesBusySlotsAndSkipsFailedTicketsInFIFOOrder) {
   using Queue = weft::_detail::SCQ_IndexQueue<2>;
   Queue queue;
   for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
-    ASSERT_EQ(queue.try_enqueue(index), 0);
+    ASSERT_TRUE(queue.try_enqueue(index));
   }
-  ASSERT_EQ(queue.try_enqueue(0), -1); // First slot is still occupied.
+  ASSERT_FALSE(queue.try_enqueue(0)); // First slot is still occupied.
 
   std::uint32_t index = Queue::NilIndex;
-  ASSERT_EQ(queue.try_dequeue(index), 0);
+  ASSERT_TRUE(queue.try_dequeue(index));
   EXPECT_EQ(index, 0u);
   queue.enqueue(0); // Must skip the occupied slots before reusing slot zero.
 
   for (std::uint32_t expected = 1; expected < Queue::Capacity; ++expected) {
-    ASSERT_EQ(queue.try_dequeue(index), 0);
+    ASSERT_TRUE(queue.try_dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  ASSERT_EQ(queue.try_dequeue(index), 0);
+  ASSERT_TRUE(queue.try_dequeue(index));
   EXPECT_EQ(index, 0u);
-  EXPECT_EQ(queue.try_dequeue(index), -1);
+  EXPECT_FALSE(queue.try_dequeue(index));
 }
 
 TEST(SCQIndexQueueTest, ExhaustedScanBudgetRecoversAfterThresholdReset) {
   using Queue = weft::_detail::SCQ_IndexQueue<2>;
   Queue queue;
   for (std::uint32_t index = 0; index < Queue::Capacity; ++index) {
-    ASSERT_EQ(queue.try_enqueue(index), 0);
+    ASSERT_TRUE(queue.try_enqueue(index));
   }
   // Leave more holes than one dequeue is allowed to scan.
   for (std::size_t attempt = 0; attempt < Queue::Threshold + 2; ++attempt) {
-    ASSERT_EQ(queue.try_enqueue(0), -1);
+    ASSERT_FALSE(queue.try_enqueue(0));
   }
 
   std::uint32_t index = Queue::NilIndex;
   for (std::uint32_t expected = 0; expected < Queue::Capacity; ++expected) {
-    ASSERT_EQ(queue.try_dequeue(index), 0);
+    ASSERT_TRUE(queue.try_dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  ASSERT_EQ(queue.try_enqueue(7), 0);
-  EXPECT_EQ(queue.try_dequeue(index), -1);
-  EXPECT_EQ(queue.try_dequeue(index), -1);
+  ASSERT_TRUE(queue.try_enqueue(7));
+  EXPECT_FALSE(queue.try_dequeue(index));
+  EXPECT_FALSE(queue.try_dequeue(index));
 
   queue.reset_threshold();
-  ASSERT_EQ(queue.try_dequeue(index), 0);
+  ASSERT_TRUE(queue.try_dequeue(index));
   EXPECT_EQ(index, 7u);
-  EXPECT_EQ(queue.try_dequeue(index), -1);
+  EXPECT_FALSE(queue.try_dequeue(index));
 }
 
 TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
@@ -298,11 +299,11 @@ TEST(SCQIndexQueueTest, EnqueuesAndDequeuesAcrossPackedCycleRollover) {
   std::uint32_t index = Queue::NilIndex;
   for (std::uint32_t expected = 0; expected < 2 * Queue::Capacity; ++expected) {
     SCOPED_TRACE(expected);
-    ASSERT_EQ(queue.try_enqueue(expected), 0);
-    ASSERT_EQ(queue.try_dequeue(index), 0);
+    ASSERT_TRUE(queue.try_enqueue(expected));
+    ASSERT_TRUE(queue.try_dequeue(index));
     EXPECT_EQ(index, expected);
   }
-  EXPECT_EQ(queue.try_dequeue(index), -1);
+  EXPECT_FALSE(queue.try_dequeue(index));
 }
 
 TEST(SCQTicketsTest, CatchupPreservesAConcurrentFinalize) {
