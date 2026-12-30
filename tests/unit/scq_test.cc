@@ -7,6 +7,7 @@
 #include <deque>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -31,24 +32,21 @@ TEST(SCQTest, EmptyDequeueLeavesOutputUnchanged) {
   EXPECT_EQ(value, 7);
 }
 
-TEST(SCQTest, FullQueueRejectsOverflowAndDrainsInFIFOOrder) {
+TEST(SCQTest, FullQueueRejectsOverflowAndCanBeRefilled) {
   weft::SCQ<int, 4> queue;
-  for (int i = 0; i < 4; ++i) {
-    ASSERT_TRUE(queue.try_enqueue(i));
+  for (int round = 0; round < 256; ++round) {
+    SCOPED_TRACE(round);
+    for (int i = 0; i < 4; ++i) {
+      ASSERT_TRUE(queue.try_enqueue(round * 4 + i));
+    }
+    EXPECT_FALSE(queue.try_enqueue(-1));
+    int value = -1;
+    for (int i = 0; i < 4; ++i) {
+      ASSERT_TRUE(queue.try_dequeue(value));
+      EXPECT_EQ(value, round * 4 + i);
+    }
+    EXPECT_FALSE(queue.try_dequeue(value));
   }
-  EXPECT_FALSE(queue.try_enqueue(4));
-
-  int value = -1;
-  for (int i = 0; i < 4; ++i) {
-    ASSERT_TRUE(queue.try_dequeue(value));
-    EXPECT_EQ(value, i);
-  }
-  EXPECT_FALSE(queue.try_dequeue(value));
-
-  // Overflow seals the allocation queue; releasing slots does not reopen it.
-  EXPECT_FALSE(queue.try_enqueue(5));
-  EXPECT_FALSE(queue.try_dequeue(value));
-  EXPECT_EQ(value, 3);
 }
 
 TEST(SCQTest, CapacityOneReusesItsSlotAcrossCycles) {
@@ -72,7 +70,7 @@ TEST(SCQTest, MatchesFIFOModelAcrossMixedOperations) {
 
   for (int step = 0; step < 2048; ++step) {
     SCOPED_TRACE(step);
-    // Fill all slots, but leave the overflow/finalization path to its own test.
+    // Fill all slots, but leave overflow to its own test.
     if (expected.size() < capacity && (random() & 1u) != 0) {
       ASSERT_TRUE(queue.try_enqueue(step));
       expected.push_back(step);
@@ -149,20 +147,52 @@ TEST(SCQTest, EnqueueAssignsWithoutCopyOrMoveConstruction) {
   EXPECT_EQ(item.value, 8);
 }
 
-struct PotentiallyThrowingAssignment {
-  PotentiallyThrowingAssignment() noexcept = default;
-  PotentiallyThrowingAssignment &
-  operator=(PotentiallyThrowingAssignment &&) noexcept(false) {
-    return *this;
-  }
-};
+TEST(SCQTest, DequeuesCopyOnlyPayload) {
+  struct Payload {
+    int value = 0;
+    Payload &operator=(const Payload &) noexcept = default;
+    Payload &operator=(Payload &&) = delete;
+  };
 
-template <typename Queue>
-concept SupportsDefaultEmplace =
-    requires(Queue &queue) { queue.try_emplace(); };
+  weft::SCQ<Payload, 1> queue;
+  ASSERT_TRUE(queue.try_enqueue(Payload{42}));
+  Payload output;
+  ASSERT_TRUE(queue.try_dequeue(output));
+  EXPECT_EQ(output.value, 42);
+}
 
-static_assert(
-    !SupportsDefaultEmplace<weft::SCQ<PotentiallyThrowingAssignment, 2>>);
+TEST(SCQTest, RecyclesSlotsWhenPayloadOperationsThrow) {
+  struct Payload {
+    bool fail = false;
+    Payload() = default;
+    explicit Payload(int) { throw std::runtime_error("construction"); }
+    Payload &operator=(const Payload &other) {
+      if (fail || other.fail) {
+        throw std::runtime_error("assignment");
+      }
+      return *this;
+    }
+    Payload &operator=(Payload &&other) { return *this = std::as_const(other); }
+  };
+
+  weft::SCQ<Payload, 1> queue;
+  Payload input;
+  Payload output;
+  input.fail = true;
+  EXPECT_THROW(queue.try_enqueue(input), std::runtime_error);
+  EXPECT_THROW(queue.try_enqueue(std::move(input)), std::runtime_error);
+  EXPECT_THROW(queue.try_emplace(1), std::runtime_error);
+  EXPECT_FALSE(queue.try_dequeue(output));
+
+  ASSERT_TRUE(queue.try_emplace());
+  output.fail = true;
+  EXPECT_THROW(queue.try_dequeue(output), std::runtime_error);
+  EXPECT_FALSE(queue.try_dequeue(output));
+
+  output.fail = false;
+  ASSERT_TRUE(queue.try_emplace());
+  EXPECT_TRUE(queue.try_dequeue(output));
+}
 
 TEST(SCQTest, EmplacesFromMultipleArguments) {
   weft::SCQ<std::pair<int, int>, 2> queue;
@@ -173,7 +203,7 @@ TEST(SCQTest, EmplacesFromMultipleArguments) {
 }
 
 TEST(SCQTest, FinalizeKeepsPendingItemsAndRejectsFurtherEnqueues) {
-  weft::SCQ<int, 4> queue;
+  weft::SCQ<int, 4, true> queue;
   ASSERT_TRUE(queue.try_enqueue(1));
   ASSERT_TRUE(queue.try_enqueue(2));
   queue.finalize();
@@ -247,8 +277,7 @@ TEST(SCQTest, ConcurrentBatchesDeliverEveryItemExactlyOnce) {
   for (int worker = 0; worker < workers; ++worker) {
     threads[worker] = std::thread([&, worker] {
       for (int round = 0; round < rounds; ++round) {
-        // Separate full-capacity production and consumption so no worker
-        // retries an overflow, which would finalize the queue.
+        // Separate full-capacity production and consumption.
         inserted[round][worker] = queue.try_enqueue(round * workers + worker);
         phase.arrive_and_wait();
         removed[round][worker] = queue.try_dequeue(values[round][worker]);

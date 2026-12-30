@@ -5,7 +5,7 @@
 
 #include <array>
 #include <atomic>
-#include <concepts>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -74,7 +74,7 @@ private:
   alignas(CacheLineBytes) std::atomic<std::uint64_t> tail;
 };
 
-template <std::size_t Size> struct SCQ_IndexQueue {
+template <std::size_t Size, bool CanFinalize = false> struct SCQ_IndexQueue {
   static_assert(Size > 0, "SCQ size must be greater than zero");
   static_assert((Size & (Size - 1)) == 0, "SCQ size must be a power of two");
 
@@ -106,20 +106,35 @@ public:
     }
   }
 
-  void enqueue(std::uint32_t index) noexcept {
+  bool publish(std::uint32_t index) noexcept {
     for (;;) {
       const auto tailValue = tickets.reserve_tail();
+      if constexpr (CanFinalize) {
+        if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
+          return false;
+        }
+      }
       if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
-        return; // Success
+        return true;
       }
     }
   }
 
+  void enqueue(std::uint32_t index) noexcept
+    requires(!CanFinalize)
+  {
+    publish(index);
+  }
+
   bool try_enqueue(std::uint32_t index) noexcept {
     const auto tailValue = tickets.reserve_tail();
-    if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
-      return false; // Queue has been finalized
+
+    if constexpr (CanFinalize) {
+      if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
+        return false; // Queue has been finalized
+      }
     }
+
     if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
       return true; // Success
     }
@@ -259,69 +274,124 @@ private:
 
 } // namespace _detail
 
-template <typename T, std::size_t Capacity> class SCQ {
+template <typename T, std::size_t Capacity, bool CanFinalize = false>
+class SCQ {
   static_assert(Capacity > 0, "SCQ capacity must be greater than zero");
   static_assert((Capacity & (Capacity - 1)) == 0,
                 "SCQ capacity must be a power of two");
 
-public:
-  SCQ() : allocQueue(true), freeQueue(false) {}
+  static constexpr bool ExtractNoexcept =
+      std::is_move_assignable_v<T> ? std::is_nothrow_move_assignable_v<T>
+                                   : std::is_nothrow_copy_assignable_v<T>;
 
-  bool try_enqueue(const T &item) noexcept
-    requires(std::is_nothrow_copy_assignable_v<T>)
+public:
+  SCQ() noexcept(std::is_nothrow_default_constructible_v<T>)
+      : allocQueue(true), freeQueue(false) {}
+
+  // Full queues reject without touching the input. Finalizable segments may
+  // reject publication after assignment has already consumed the input.
+  // If a payload operation throws, no element is published and the slot is
+  // recycled. Progress depends in part on the user-defined payload operation.
+  bool try_enqueue(const T &item) noexcept(std::is_nothrow_copy_assignable_v<T>)
+    requires(std::is_copy_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept { slot = item; });
+    return try_store([&](T &slot) noexcept(std::is_nothrow_copy_assignable_v<T>) {
+      slot = item;
+    });
   }
 
-  bool try_enqueue(T &&item) noexcept
-    requires(std::is_nothrow_move_assignable_v<T>)
+  bool try_enqueue(T &&item) noexcept(std::is_nothrow_move_assignable_v<T>)
+    requires(std::is_move_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept { slot = std::move(item); });
+    return try_store([&](T &slot) noexcept(std::is_nothrow_move_assignable_v<T>) {
+      slot = std::move(item);
+    });
   }
 
   template <typename... Args>
-  bool try_emplace(Args &&...args) noexcept
-    requires(std::is_nothrow_constructible_v<T, Args...> &&
-             std::is_nothrow_move_assignable_v<T>)
+  bool try_emplace(Args &&...args) noexcept(
+      std::is_nothrow_constructible_v<T, Args...> &&
+      std::is_nothrow_move_assignable_v<T>)
+    requires(std::is_constructible_v<T, Args...> && std::is_move_assignable_v<T>)
   {
-    return try_store(
-        [&](T &slot) noexcept { slot = T(std::forward<Args>(args)...); });
+    return try_store([&](T &slot) noexcept(
+                         std::is_nothrow_constructible_v<T, Args...> &&
+                         std::is_nothrow_move_assignable_v<T>) {
+      slot = T(std::forward<Args>(args)...);
+    });
   }
 
-  bool try_dequeue(T &item) {
-    std::uint32_t idx;
-    if (!allocQueue.try_dequeue(idx)) {
-      return false; // Queue is empty
-    }
-    item = std::move(buffer[idx]);
-    freeQueue.enqueue(idx);
-    return true;
+  void finalize() noexcept
+    requires(CanFinalize)
+  {
+    allocQueue.finalize();
   }
-
-  void finalize() noexcept { allocQueue.finalize(); }
 
   void reset_threshold() noexcept { allocQueue.reset_threshold(); }
 
-private:
-  template <typename Store> bool try_store(Store store) noexcept {
+  // False leaves item unchanged. If assignment throws, the element is
+  // consumed, the slot is recycled, and item may have been modified.
+  bool try_dequeue(T &item) noexcept(ExtractNoexcept)
+    requires(std::is_move_assignable_v<T> || std::is_copy_assignable_v<T>)
+  {
     std::uint32_t idx;
-    if (!freeQueue.try_dequeue(idx)) {
-      allocQueue.finalize();
-      return false; // Queue is full
+    if (!allocQueue.try_dequeue(idx)) {
+      return false;
     }
-
-    store(buffer[idx]);
-
-    if (!allocQueue.try_enqueue(idx)) {
-      freeQueue.enqueue(idx); // Do we even need rollback here? The queue is
-                              // finalized, so the item will never be dequeued.
-      return false;           // Queue was finalized, enqueuer was too late.
+    SlotReturn recycle{freeQueue, idx};
+    if constexpr (std::is_move_assignable_v<T>) {
+      item = std::move(buffer[idx]);
+    } else {
+      item = std::as_const(buffer[idx]);
     }
     return true;
   }
 
-  _detail::SCQ_IndexQueue<Capacity> allocQueue;
-  _detail::SCQ_IndexQueue<Capacity> freeQueue;
+private:
+  template <typename, std::size_t> friend class LSCQ;
+
+  using FreeQueue = _detail::SCQ_IndexQueue<Capacity>;
+  struct SlotReturn {
+    FreeQueue &queue;
+    std::uint32_t index;
+    bool active = true;
+
+    ~SlotReturn() noexcept {
+      if (active) {
+        queue.enqueue(index);
+      }
+    }
+  };
+
+  template <typename Store, typename Reject>
+  bool try_store(Store store, Reject reject) noexcept(
+      std::is_nothrow_invocable_v<Store &, T &> &&
+      std::is_nothrow_invocable_v<Reject &, T &>) {
+    std::uint32_t idx;
+    if (!freeQueue.try_dequeue(idx)) {
+      if constexpr (CanFinalize) {
+        allocQueue.finalize();
+      }
+      return false;
+    }
+
+    SlotReturn recycle{freeQueue, idx};
+    store(buffer[idx]);
+    if (!allocQueue.publish(idx)) {
+      reject(buffer[idx]);
+      return false;
+    }
+    recycle.active = false;
+    return true;
+  }
+
+  template <typename Store>
+  bool try_store(Store store) noexcept(std::is_nothrow_invocable_v<Store &, T &>) {
+    return try_store(store, [](T &) noexcept {});
+  }
+
+  _detail::SCQ_IndexQueue<Capacity, CanFinalize> allocQueue;
+  FreeQueue freeQueue;
   std::array<T, Capacity> buffer;
 };
 
