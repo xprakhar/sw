@@ -25,8 +25,9 @@ and model-checking failures remain failures.
 
 ## Evidence
 
-The four artifact categories are `weft-package-*`, `weft-tests-*`,
-`weft-sanitizer-*`, and `weft-genmc-*`.
+The seven artifact categories are `weft-package-*`, `weft-tests-*`,
+`weft-sanitizer-*`, `weft-genmc-*`, `weft-analysis-*`, `weft-coverage-*`,
+and `weft-benchmark-*`.
 Each upload requests 90 days of retention (subject to repository policy) and
 includes SHA, run ID and attempt, plus platform/compiler/linkage or suite as
 appropriate. Package candidates contain build context and compiler information
@@ -67,3 +68,54 @@ the full suite (30 minutes per model). Mark an extended model with
 `// GenMC tier: extended` to exclude it from quick runs. Negative controls
 always run. The PR check name remains `GenMC v0.20.0 / RC11`.
 Bounded model checking is evidence, not an unbounded correctness proof.
+
+## Quality analysis and performance baseline
+
+The Quality and benchmarks workflow runs on Linux x86-64 with the same
+Clang/LLVM 18 toolchain used by the portable matrix. It runs on branch
+pushes and PRs, with a weekly schedule and manual dispatch for repeatable
+measurements. Python only invokes established tools; the library remains
+free of their runtime dependencies.
+
+- **Clang-Format:** repository style in `.clang-format` (LLVM, two-space
+  indentation, 80 columns). The baseline records a patch and the files
+  that differ; it does not mass-reformat existing implementation code.
+- **Clang-Tidy:** use the actual CMake compilation database and focused
+  analyzer, bug-prone, performance and portability checks. Export compiler
+  diagnostics and per-translation-unit fixes without modifying sources.
+  Diagnostics are initially advisory; compilation or tool failures fail.
+- **LLVM source-based coverage:** compile with Clang coverage instrumentation,
+  run the normal gating CTest selection, combine raw profiles with
+  `llvm-profdata`, and report covered production source lines and branches
+  as text, JSON summary and LCOV. Tests, model drivers, benchmarks and
+  toolchain headers are excluded. Coverage measures executed regions,
+  not memory-model correctness or concurrency schedule coverage.
+- **Google Benchmark:** use the installed CMake package, not an internal
+  source include path. The standalone benchmark target discovers `.cxx`
+  sources recursively. The initial cases exercise cache remapping at two
+  ring capacities. Add queue-specific benchmarks beside the qualified
+  queue implementation. Shared-runner runs use short repeated measurements;
+  scheduled/manual runs sample longer. JSON includes runtime context.
+  There is no latency or throughput gate without a reproducible,
+  controlled baseline on dedicated hardware.
+
+Run a quality task locally on Ubuntu/WSL (with the documented toolchain
+packages already installed, omit `--skip-install` to install via apt):
+
+```sh
+python3 .github/scripts/quality.py static --skip-install
+python3 .github/scripts/quality.py coverage --skip-install
+python3 .github/scripts/quality.py benchmark --skip-install
+python3 .github/scripts/test_quality.py
+```
+
+The first report establishes an auditable baseline; style cleanup and static
+analysis findings must be triaged before turning advisory diagnostics into
+required gates. Set a coverage target only after the initial coverage report
+and the intended correctness requirements are reviewed. Do not compare
+shared-runner timing as if it were a stable performance regression gate.
+
+Tool references: [Clang-Format](https://clang.llvm.org/docs/ClangFormat.html),
+[Clang-Tidy](https://clang.llvm.org/extra/clang-tidy/),
+[LLVM source-based coverage](https://releases.llvm.org/18.1.7/tools/clang/docs/SourceBasedCodeCoverage.html),
+[Google Benchmark](https://google.github.io/benchmark/user_guide.html).
