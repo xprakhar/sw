@@ -1,19 +1,19 @@
-add_library(sw greet.cxx)
-add_library(sw::sw ALIAS sw)
+add_library(weft greet.cxx)
+add_library(weft:weft ALIAS weft)
 
 target_include_directories(
-  sw
+  weft 
   PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
-target_compile_features(sw PUBLIC cxx_std_20)
-set_target_properties(sw PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+target_compile_features(weft PUBLIC cxx_std_20)
+set_target_properties(weft PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
-if(NOT SW_SANITIZER)
-  install(TARGETS sw EXPORT swTargets)
+if(NOT WEFT_SANITIZER)
+  install(TARGETS weft EXPORT weftTargets)
   install(FILES "${PROJECT_SOURCE_DIR}/include/greet.hxx"
                 "${PROJECT_SOURCE_DIR}/include/cache_remap.hxx"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
