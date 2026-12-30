@@ -14,7 +14,9 @@
 
 namespace weft::detail {
 
+#if defined(WEFT_MPMC_QUEUE_TEST_ACCESS)
 class test_access;
+#endif
 
 template <typename T, std::uint64_t Size, bool Finalizable>
   requires(std::is_default_constructible_v<T> &&
@@ -92,8 +94,9 @@ public:
   }
 
 private:
-  // Test access is internal and identical across translation units.
+#if defined(WEFT_MPMC_QUEUE_TEST_ACCESS)
   friend class test_access;
+#endif
 
   template <typename Store, typename Recover>
   [[nodiscard]] bool push_impl(Store &&store, Recover &&recover) noexcept(
@@ -271,7 +274,9 @@ private:
     }
 
   private:
+#if defined(WEFT_MPMC_QUEUE_TEST_ACCESS)
     friend class test_access;
+#endif
 
     void catchup(std::uint64_t expected, std::uint64_t next_head) {
       // Retry on a tail change, not on a spurious CAS failure.
@@ -307,10 +312,10 @@ private:
     using Buffer = Array<Atom<std::uint64_t>, INTERNAL_SIZE>;
     using Layout = CacheRemap<Atom<std::uint64_t>, INTERNAL_SIZE>;
 
-    alignas(64) Atom<std::uint64_t> head_;
-    alignas(64) Atom<std::uint64_t> tail_;
-    alignas(64) Atom<std::int64_t> threshold_;
-    alignas(64) Buffer buffer_;
+    alignas(Layout::line_bytes) Atom<std::uint64_t> head_;
+    alignas(Layout::line_bytes) Atom<std::uint64_t> tail_;
+    alignas(Layout::line_bytes) Atom<std::int64_t> threshold_;
+    alignas(Layout::line_bytes) Buffer buffer_;
   };
 
   internal_queue<false> fq_;

@@ -17,6 +17,9 @@ weft_gtest(weft_hello_test unit/hello_test.cc "unit")
 weft_gtest(weft_cache_remap_test unit/utils/cache_remap_test.cc "unit")
 weft_gtest(weft_scope_guard_test unit/utils/scope_guard_test.cc "unit")
 weft_gtest(weft_mpmc_unit_test unit/queue/mpmc_queue_test.cc "bounded-queue")
+# Keep the test-only queue definition in this executable. The library does
+# not compile the queue header, and no other test executable uses this flag.
+target_compile_definitions(weft_mpmc_unit_test PRIVATE WEFT_MPMC_QUEUE_TEST_ACCESS)
 weft_gtest(weft_mpmc_concurrency_test concurrency/queue/mpmc_queue_test.cc
            "bounded-queue")
 weft_gtest(weft_mpmc_history_test concurrency/queue/mpmc_history_test.cc
