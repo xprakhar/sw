@@ -8,7 +8,7 @@ asynchronous socket and file I/O. It is intended as a reusable foundation for
 concurrent services, storage systems, and protocol runtimes.
 
 The `sw` repository hosts Invariant Weft and builds the `weft` CMake package.
-Today the library contains internal FIFO queue prototypes and build/test
+Today the library contains experimental FIFO queue prototypes and build/test
 infrastructure, not a released concurrency or async-I/O API.
 
 ## Current implementation
@@ -22,8 +22,8 @@ infrastructure, not a released concurrency or async-I/O API.
   The prototype does not reclaim those segments, even on destruction. See
   [#26](https://github.com/xprakhar/sw/issues/26).
 
-The prototypes live in separate internal headers for [SCQ](src/include/queue/scq.hxx)
-and [LSCQ](src/include/queue/lscq.hxx).
+The experimental public headers are [SCQ](include/weft/queue/scq.hxx)
+and [LSCQ](include/weft/queue/lscq.hxx).
 The [GoogleTest suite](tests/unit/) covers FIFO behavior, concurrent handoff,
 slot reuse and rollover, and growth across segments. These tests do not
 establish concurrent linearizability or production lock-free guarantees.
@@ -34,7 +34,7 @@ The relocatable CMake package, downstream-consumer smoke test, native
 Linux x86-64/AArch64 and Windows x86-64 CI, and ASan/UBSan/TSan presets are
 in place. See [build and coverage details](docs/build.md) and [the baseline
 CI issue](https://github.com/xprakhar/sw/issues/10).
-Only the sample greeting and cache-remapping utility are installed. The
+The sample greeting, cache-remapping utility, and experimental queues are installed. The
 experimental queue tests have documented non-gating cases and LSCQ leak
 checking is disabled where applicable because reclamation is incomplete.
 
@@ -113,9 +113,9 @@ a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
 ## Project layout
 
-- [`include/`](include/) - headers exposed by the build, including the cache
-  slot-mapping utility and a sample greeting
-- [`src/`](src/) - library sources and internal queue prototypes
+- [`include/`](include/) - public headers, including the experimental queues,
+  cache slot-mapping utility, and sample greeting
+- [`src/`](src/) - library sources
 - [`tests/unit/`](tests/unit/) - GoogleTest unit and concurrency tests
 - [`CMakePresets.json`](CMakePresets.json) - configure, build, and test presets
 

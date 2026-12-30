@@ -15,6 +15,10 @@ set_target_properties(weft PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 if(NOT WEFT_SANITIZER)
   install(TARGETS weft EXPORT weftTargets)
   install(FILES "${PROJECT_SOURCE_DIR}/include/weft/greet.hxx"
-                "${PROJECT_SOURCE_DIR}/include/weft/cache_remap.hxx"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft")
+  install(FILES "${PROJECT_SOURCE_DIR}/include/weft/utils/cache_remap.hxx"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft/utils")
+  install(FILES "${PROJECT_SOURCE_DIR}/include/weft/queue/scq.hxx"
+                "${PROJECT_SOURCE_DIR}/include/weft/queue/lscq.hxx"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft/queue")
 endif()
