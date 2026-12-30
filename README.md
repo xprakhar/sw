@@ -120,20 +120,26 @@ checks, list them, or select a single test by its path relative to `genmc/`:
 ```sh
 ./genmc/run-local.sh
 ./genmc/run-local.sh --list
+./genmc/run-local.sh --quick
+./genmc/run-local.sh --list-quick
 ./genmc/run-local.sh queue/producer_consumer.cxx
 ```
 
 Add each new test as a standalone `.cxx` file with its own `main()` under
 `genmc/`, grouped by component (such as `queue/`). Keep shared helpers in
 headers. The runner discovers tests recursively, runs each separately, and
-returns a nonzero status if any test fails.
+returns a nonzero status if any test fails. No registration is needed when a
+model is added, moved, renamed, or deleted.
 
 The runner targets GenMC v0.20.0 and does not require a Weft CMake build. It uses `genmc` from `PATH` or falls back to a sibling GenMC source
 build at `../genmc/RelWithDebInfo/bin/genmc`. Set `GENMC=/path/to/genmc` to
 override either location. Positive models also run as native smoke tests on POSIX. The dedicated CI
-verification workflow builds pinned GenMC and gates on the positive models
-and an expected-failure RC11 control. See [verification](docs/verification.md)
-for the coverage and remaining proof obligations.
+verification workflow builds pinned GenMC and runs the full suite on PRs
+that change production code, models, or verification tooling. Other PRs and
+branch pushes run the quick suite. Mark a slow model with
+`// GenMC tier: extended` to exclude it from the quick suite. Both suites upload
+commit-tagged logs and DOT graphs for reported counterexamples. See
+[verification](docs/verification.md) for the evidence layout and coverage.
 
 ## Project layout
 

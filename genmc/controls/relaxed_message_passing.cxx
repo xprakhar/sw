@@ -1,4 +1,5 @@
 // Expected assertion violation under RC11; this is not a Weft queue test.
+// GenMC expected assertion: observed == 42
 #include <atomic>
 #include <assert.h>
 #include <pthread.h>

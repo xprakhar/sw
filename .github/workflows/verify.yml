@@ -12,18 +12,39 @@ permissions:
   contents: read
 
 concurrency:
-  group: genmc-${{ github.ref }}
+  group: genmc-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   rc11:
-    name: GenMC v0.20.0 / RC11
+    name: GenMC v0.20.0 / RC11${{ github.event_name == 'push' && ' (push)' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' (full)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Select GenMC suite
+        id: suite
+        run: |
+          suite=quick
+          case "$GITHUB_EVENT_NAME" in
+            schedule|workflow_dispatch)
+              suite=full
+              ;;
+            pull_request)
+              # Compare the tested merge commit against its base parent. Treat
+              # renames as delete/add and fall back to full if the diff fails.
+              if ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+                  include/ src/ genmc/ cmake/ CMakeLists.txt CMakePresets.json \
+                  tests/CMakeLists.txt .gitattributes .github/workflows/verify.yml; then
+                suite=full
+              fi
+              ;;
+          esac
+          echo "GenMC suite: $suite"
+          echo "name=$suite" >> "$GITHUB_OUTPUT"
       - name: Checkout pinned GenMC v0.20.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -42,16 +63,20 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
           cmake --build build/genmc-tool --parallel 2
           build/genmc-tool/bin/genmc --version
-      - name: Explore bounded RC11 models and negative control
+      - name: Discover and explore RC11 models
         env:
-          GENMC_TIMEOUT_SECONDS: '300'
+          GENMC_SUITE: ${{ steps.suite.outputs.name }}
         run: |
           export GENMC="$PWD/build/genmc-tool/bin/genmc"
-          ./genmc/run-local.sh
+          if [[ "$GENMC_SUITE" == full ]]; then
+            GENMC_TIMEOUT_SECONDS=1800 ./genmc/run-local.sh
+          else
+            GENMC_TIMEOUT_SECONDS=300 ./genmc/run-local.sh --quick
+          fi
       - name: Upload execution evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: genmc-rc11
+          name: genmc-rc11-${{ steps.suite.outputs.name }}-${{ github.sha }}
           path: build/genmc/logs/
           if-no-files-found: warn
