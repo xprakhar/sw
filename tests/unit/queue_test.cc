@@ -63,6 +63,32 @@ TEST(LSCQTest, RetriesMoveWhenSegmentFinalizesDuringAssignment) {
   EXPECT_FALSE(queue.try_dequeue(output));
 }
 
+TEST(LSCQTest, EmplacesCopyOnlyPayloadAcrossSegments) {
+  struct CopyOnly {
+    int value = -1;
+
+    CopyOnly() = default;
+    explicit CopyOnly(int v) : value(v) {}
+    CopyOnly &operator=(const CopyOnly &) = default;
+    CopyOnly &operator=(CopyOnly &&) = delete;
+  };
+
+  weft::LSCQ<CopyOnly, 2> queue;
+  CopyOnly input(1);
+  queue.enqueue(input);
+  queue.enqueue(CopyOnly(2));
+  queue.emplace(3);
+  queue.emplace(4);
+  queue.emplace(5);
+
+  CopyOnly output;
+  for (int expected = 1; expected <= 5; ++expected) {
+    ASSERT_TRUE(queue.try_dequeue(output));
+    EXPECT_EQ(output.value, expected);
+  }
+  EXPECT_FALSE(queue.try_dequeue(output));
+}
+
 TEST(LSCQTest, SupportsConcurrentProducersAndConsumers) {
   constexpr int producerCount = 4;
   constexpr int perProducer = 1000;
