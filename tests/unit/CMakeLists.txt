@@ -28,6 +28,7 @@ target_link_libraries(scope_guard_test PRIVATE GTest::gtest_main weft)
 gtest_discover_tests(scope_guard_test)
 
 add_executable(scq_test scq_test.cc)
+target_compile_definitions(scq_test PRIVATE DEBUG)
 target_link_libraries(scq_test PRIVATE GTest::gtest_main weft)
 gtest_discover_tests(scq_test PROPERTIES LABELS experimental-queue TIMEOUT 30)
 
