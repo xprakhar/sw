@@ -1,15 +1,13 @@
 # Building and consuming Invariant Weft
 
-The repository and installed CMake package retain the `sw` identifiers; the
-product is named Invariant Weft. The documented commands and target names are
-unchanged.
+The repository is named `sw`; the installed CMake package is named `weft`.
 
 The `default` preset builds the library and GoogleTest suite in
 `build/default`. With tests enabled, CMake uses a supplied toolchain first,
 then looks for vcpkg on `PATH` or in `VCPKG_ROOT`. To use an existing
 GoogleTest installation instead of auto-selecting vcpkg, configure a fresh
 build with `-DCMAKE_TOOLCHAIN_FILE=` and point `CMAKE_PREFIX_PATH` at your
-dependency prefix if needed. Disable tests with `SW_BUILD_TESTS=OFF`.
+dependency prefix if needed. Disable tests with `WEFT_BUILD_TESTS=OFF`.
 
 ## Install and consume
 
@@ -17,18 +15,18 @@ Configure and build the `package` preset, then install the result to a prefix
 of your choice:
 
 ```sh
-cmake --install build/package --prefix /path/to/sw-install
+cmake --install build/package --prefix /path/to/weft-install
 ```
 
 Set the downstream project's `CMAKE_PREFIX_PATH` to that prefix and link
 the exported target:
 
 ```cmake
-find_package(sw CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE sw::sw)
+find_package(weft CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE weft::weft)
 ```
 
-`sw::sw` propagates C++20 and the installed include directory. Static is the
+`weft::weft` propagates C++20 and the installed include directory. Static is the
 default; set `BUILD_SHARED_LIBS=ON` to build a shared library. Use a compatible
 compiler, C++ runtime, architecture and configuration for producer and
 consumer. On Windows, a shared-library consumer must put the installed
@@ -64,7 +62,7 @@ qualification or a guarantee that a particular revision passed:
 
 The [standalone consumer](../tests/package/) compiles the installed headers,
 links the package, checks its output, and rejects visibility of the internal
-queue header. CI builds the package with tests off before configuring the
+queue headers. CI builds the package with tests off before configuring the
 consumer. The test suite covers empty/full behavior, rollover, segment growth
 and concurrent handoff; it is not a linearizability or progress proof. The
 experimental LSCQ concurrent producer/consumer test can stall, as observed
