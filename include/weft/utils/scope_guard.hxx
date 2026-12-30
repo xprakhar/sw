@@ -1,97 +1,42 @@
-#ifndef WEFT_SCOPE_GURAD_HXX
-#define WEFT_SCOPE_GURAD_HXX
+#ifndef WEFT_SCOPE_GUARD_HXX
+#define WEFT_SCOPE_GUARD_HXX
 
+#include <concepts>
 #include <type_traits>
 #include <utility>
 
-#if __cplusplus >= 201703L
-#define WEFT_NODISCARD [[nodiscard]]
-#ifdef WEFT_REQUIRE_NOEXCEPT_IN_CPP17
-#define WEFT_REQUIRE_NOEXCEPT
-#endif
-#else
-#define WEFT_NODISCARD
-#endif
-
 namespace weft {
 namespace detail {
-/* --- Some custom type traits --- */
-
-// Type trait determining whether a type is callable with no arguments
-template <typename T, typename = void>
-struct is_noarg_callable_t : public std::false_type {}; // in general, false
-
-template <typename T>
-struct is_noarg_callable_t<T, decltype(std::declval<T &&>()())>
-    : public std::true_type {}; // only true when call expression valid
-
-// Type trait determining whether a no-argument callable returns void
-template <typename T>
-struct returns_void_t
-    : public std::is_same<void, decltype(std::declval<T &&>()())> {};
-
-/* Type trait determining whether a no-arg callable is nothrow invocable if
-required. This is where WEFT_REQUIRE_NOEXCEPT logic is encapsulated. */
-template <typename T>
-struct is_nothrow_invocable_if_required_t
-    : public
-#ifdef WEFT_REQUIRE_NOEXCEPT
-      std::is_nothrow_invocable<T> /* Note: _r variants not enough to
-                                      confirm void return: any return can be
-                                      discarded so all returns are
-                                      compatible with void */
-#else
-      std::true_type
-#endif
-{
-};
-
-// logic AND of two or more type traits
-template <typename A, typename B, typename... C>
-struct and_t : public and_t<A, and_t<B, C...>> {
-}; // for more than two arguments
-
-template <typename A, typename B>
-struct and_t<A, B> : public std::conditional<A::value, B, A>::type {
-}; // for two arguments
-
-// Type trait determining whether a type is a proper scope_guard callback.
-template <typename T>
-struct is_proper_sg_callback_t
-    : public and_t<is_noarg_callable_t<T>, returns_void_t<T>,
-                   is_nothrow_invocable_if_required_t<T>,
-                   std::is_nothrow_destructible<T>> {};
-
-/* --- The actual scope_guard template --- */
-
-template <typename Callback,
-          typename = typename std::enable_if<
-              is_proper_sg_callback_t<Callback>::value>::type>
-class scope_guard;
-
-/* --- Now the friend maker --- */
 
 template <typename Callback>
-detail::scope_guard<Callback> make_scope_guard(Callback &&callback) noexcept(
-    std::is_nothrow_constructible<Callback, Callback &&>::value); /*
-we need this in the inner namespace due to MSVC bugs preventing
-weft::detail::scope_guard from befriending a weft::make_scope_guard
-template instance in the parent namespace (see https://is.gd/xFfFhE). */
+concept ScopeGuardCallback = requires(Callback &callback) {
+  { callback() } noexcept -> std::same_as<void>;
+} && std::is_nothrow_destructible_v<Callback>;
 
-/* --- The template specialization that actually defines the class --- */
+template <ScopeGuardCallback Callback> class scope_guard;
 
-template <typename Callback> class WEFT_NODISCARD scope_guard<Callback> final {
+template <ScopeGuardCallback Callback>
+[[nodiscard]] scope_guard<Callback>
+make_scope_guard(Callback &&callback) noexcept(
+    std::is_nothrow_constructible_v<Callback, Callback &&>);
+
+template <ScopeGuardCallback Callback> class [[nodiscard]] scope_guard final {
 public:
-  typedef Callback callback_type;
+  using callback_type = Callback;
 
   scope_guard(scope_guard &&other) noexcept(
-      std::is_nothrow_constructible<Callback, Callback &&>::value);
+      std::is_nothrow_constructible_v<Callback, Callback &&>)
+      : m_callback(std::forward<Callback>(other.m_callback)),
+        m_active(std::exchange(other.m_active, false)) {}
 
-  ~scope_guard() noexcept; // highlight noexcept dtor
+  ~scope_guard() noexcept {
+    if (m_active) {
+      m_callback();
+    }
+  }
 
-  void dismiss() noexcept;
+  void dismiss() noexcept { m_active = false; }
 
-public:
   scope_guard() = delete;
   scope_guard(const scope_guard &) = delete;
   scope_guard &operator=(const scope_guard &) = delete;
@@ -99,69 +44,27 @@ public:
 
 private:
   explicit scope_guard(Callback &&callback) noexcept(
-      std::is_nothrow_constructible<Callback, Callback &&>::value); /*
-                                              meant for friends only */
+      std::is_nothrow_constructible_v<Callback, Callback &&>)
+      : m_callback(std::forward<Callback>(callback)), m_active(true) {}
 
   friend scope_guard<Callback> make_scope_guard<Callback>(Callback &&) noexcept(
-      std::is_nothrow_constructible<Callback, Callback &&>::value); /*
-only make_scope_guard can create scope_guards from scratch (i.e. non-move)
-*/
+      std::is_nothrow_constructible_v<Callback, Callback &&>);
 
-private:
   Callback m_callback;
   bool m_active;
 };
 
+template <ScopeGuardCallback Callback>
+[[nodiscard]] scope_guard<Callback>
+make_scope_guard(Callback &&callback) noexcept(
+    std::is_nothrow_constructible_v<Callback, Callback &&>) {
+  return scope_guard<Callback>{std::forward<Callback>(callback)};
+}
+
 } // namespace detail
 
-/* --- Now the single public maker function --- */
-
-using detail::make_scope_guard; // see comment on declaration above
+using detail::make_scope_guard;
 
 } // namespace weft
 
-////////////////////////////////////////////////////////////////////////////////
-template <typename Callback>
-weft::detail::scope_guard<Callback>::scope_guard(Callback &&callback) noexcept(
-    std::is_nothrow_constructible<Callback, Callback &&>::value)
-    : m_callback(std::forward<Callback>(callback)) /* use () instead of {}
-      because of DR 1467 (https://is.gd/WHmWuo), which still impacts older
-      compilers (e.g. GCC 4.x and clang <=3.6, see https://godbolt.org/g/TE9tPJ
-      and https://is.gd/Tsmh8G) */
-      ,
-      m_active{true} {}
-
-////////////////////////////////////////////////////////////////////////////////
-template <typename Callback>
-weft::detail::scope_guard<Callback>::scope_guard::~scope_guard() noexcept /*
-need the extra injected-class-name here to make different compilers happy */
-{
-  if (m_active)
-    m_callback();
-}
-
-////////////////////////////////////////////////////////////////////////////////
-template <typename Callback>
-weft::detail::scope_guard<Callback>::scope_guard(scope_guard &&other) noexcept(
-    std::is_nothrow_constructible<Callback, Callback &&>::value)
-    : m_callback(std::forward<Callback>(other.m_callback)) // idem
-      ,
-      m_active{std::move(other.m_active)} {
-  other.m_active = false;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-template <typename Callback>
-inline void weft::detail::scope_guard<Callback>::dismiss() noexcept {
-  m_active = false;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-template <typename Callback>
-inline auto weft::detail::make_scope_guard(Callback &&callback) noexcept(
-    std::is_nothrow_constructible<Callback, Callback &&>::value)
-    -> detail::scope_guard<Callback> {
-  return detail::scope_guard<Callback>{std::forward<Callback>(callback)};
-}
-
-#endif /* WEFT_SCOPE_GURAD_HXX */
+#endif // WEFT_SCOPE_GUARD_HXX
