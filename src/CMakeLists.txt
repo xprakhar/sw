@@ -17,6 +17,7 @@ if(NOT WEFT_SANITIZER)
   install(FILES "${PROJECT_SOURCE_DIR}/include/weft/greet.hxx"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft")
   install(FILES "${PROJECT_SOURCE_DIR}/include/weft/utils/cache_remap.hxx"
+                "${PROJECT_SOURCE_DIR}/include/weft/utils/scope_guard.hxx"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft/utils")
   install(FILES "${PROJECT_SOURCE_DIR}/include/weft/queue/scq.hxx"
                 "${PROJECT_SOURCE_DIR}/include/weft/queue/lscq.hxx"
