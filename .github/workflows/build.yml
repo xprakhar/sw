@@ -9,8 +9,9 @@ on:
 permissions:
   contents: read
 
-env:
-  WEFT_LEGACY_STRESS_TEST: '^LSCQTest[.]SupportsConcurrentProducersAndConsumers$'
+defaults:
+  run:
+    shell: python
 
 concurrency:
   group: build-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -47,51 +48,29 @@ jobs:
     env:
       CXX: ${{ matrix.cxx }}
       WEFT_CI_SHARED: ${{ matrix.shared }}
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Test Python CI automation
+        run: |
+          import subprocess, sys
+          subprocess.run([sys.executable, ".github/scripts/test_ci.py"], check=True)
       - name: Record CI evidence context
-        shell: pwsh
         env:
           WEFT_EVIDENCE_KIND: portable
           WEFT_EVIDENCE_VARIANT: ${{ matrix.id }}
           WEFT_EVIDENCE_COMPILER: ${{ matrix.cxx || 'MSVC' }}
           WEFT_EVIDENCE_SHARED: ${{ matrix.shared }}
-        run: ./.github/scripts/write-evidence.ps1
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-start"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Build, relocate and consume the package without test dependencies
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $generator = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
-          if ($IsWindows) {
-            & ./.github/scripts/enter-msvc.ps1
-            (Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion | Out-File build/evidence/compiler.txt
-          } else {
-            & $env:CXX --version | Out-File build/evidence/compiler.txt
-          }
-
-          # Detect the build interface from the checked-out source, not the branch name.
-          $testOption = if (Select-String -LiteralPath CMakeLists.txt -Pattern '^option\(WEFT_BUILD_TESTS\b' -Quiet) {
-            'WEFT_BUILD_TESTS'
-          } elseif (Select-String -LiteralPath CMakeLists.txt -Pattern '^option\(SW_BUILD_TESTS\b' -Quiet) {
-            'SW_BUILD_TESTS'
-          } else {
-            throw 'Cannot identify the CMake test option'
-          }
-          cmake -S . -B build/package @generator "-D${testOption}=OFF" -DCMAKE_TOOLCHAIN_FILE= "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
-          cmake --build build/package --config Release --parallel
-          cmake --install build/package --config Release --prefix build/stage
-          Move-Item -LiteralPath build/stage -Destination build/relocated
-          cmake -S tests/package -B build/consumer @generator -DCMAKE_TOOLCHAIN_FILE= "-DCMAKE_PREFIX_PATH=$PWD/build/relocated"
-          cmake --build build/consumer --config Release --parallel
-          ctest --test-dir build/consumer --build-config Release --output-on-failure --no-tests=error --output-junit "$PWD/build/consumer/results.xml"
-      - name: Attach package provenance
-        run: |
-          Copy-Item -LiteralPath build/evidence/context.json -Destination build/relocated/BUILD-INFO.json
-          Copy-Item -LiteralPath build/evidence/compiler.txt -Destination build/relocated/COMPILER.txt
+          import runpy, sys
+          sys.argv[1:] = ["package"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Archive relocated package candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -101,55 +80,32 @@ jobs:
           if-no-files-found: error
       - name: Install Linux test dependencies
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtest-dev
+          import runpy, sys
+          sys.argv[1:] = ["install-gtest"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Build and run unit tests
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $toolchain = @('-DCMAKE_TOOLCHAIN_FILE=')
-          if ($IsWindows) {
-            & ./.github/scripts/enter-msvc.ps1
-            $toolchain = @("-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake",
-                           '-DVCPKG_TARGET_TRIPLET=x64-windows')
-          }
-
-          $failed = @()
-          foreach ($config in @('Debug', 'Release')) {
-            try {
-              $build = "build/unit-$config"
-              cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$config" @toolchain "-DBUILD_SHARED_LIBS=$env:WEFT_CI_SHARED"
-              cmake --build $build --config $config --parallel
-              New-Item -ItemType File -Path "$build/build-complete" -Force | Out-Null
-              ctest --test-dir $build --build-config $config --output-on-failure --no-tests=error -LE '^non-gating$' -E "$env:WEFT_LEGACY_STRESS_TEST" --output-junit "$PWD/$build/results.xml" --output-log "$PWD/$build/gating.log"
-            } catch {
-              $failed += $config
-              Write-Warning "${config}: $_"
-            }
-          }
-          if ($failed.Count) { throw "Unit test configurations failed: $failed" }
+          import runpy, sys
+          sys.argv[1:] = ["unit"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Report LSCQ concurrency stress result (non-gating)
         id: stress
         if: ${{ !cancelled() && hashFiles('build/unit-Release/build-complete') != '' }}
         continue-on-error: true
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $labels = ctest --test-dir build/unit-Release --print-labels
-          $selector = if ($labels | Select-String -Pattern '^\s*non-gating\s*$' -Quiet) {
-            @('-L', '^non-gating$')
-          } else {
-            @('-R', $env:WEFT_LEGACY_STRESS_TEST)
-          }
-          ctest --test-dir build/unit-Release --build-config Release --output-on-failure --no-tests=error @selector --output-junit "$PWD/build/unit-Release/stress.xml" --output-log "$PWD/build/unit-Release/stress.log"
-
+          import runpy, sys
+          sys.argv[1:] = ["stress"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Record CI outcome
         if: always()
-        shell: pwsh
         env:
           WEFT_EVIDENCE_STATUS: ${{ job.status }}
           WEFT_EVIDENCE_NON_GATING: ${{ steps.stress.outcome }}
-        run: ./.github/scripts/write-evidence.ps1 -Finalize
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-end"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -185,55 +141,69 @@ jobs:
         with:
           persist-credentials: false
       - name: Record CI evidence context
-        shell: pwsh
         env:
           WEFT_EVIDENCE_KIND: sanitizer
           WEFT_EVIDENCE_VARIANT: ${{ matrix.preset }}
           WEFT_EVIDENCE_COMPILER: GCC 13
-        run: ./.github/scripts/write-evidence.ps1
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-start"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Install GoogleTest
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtest-dev
+          import runpy, sys
+          sys.argv[1:] = ["install-gtest"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Set address-space layout for GCC 13 TSan
         if: matrix.preset == 'tsan'
         # The GCC 13 runtime can collide with the runner kernel's default ASLR.
-        run: sudo sysctl -w vm.mmap_rnd_bits=28
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["tsan-layout"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Build with instrumentation
         id: instrumented
         run: |
-          "$CXX" --version > build/evidence/compiler.txt
-          cmake --preset "$WEFT_CI_PRESET" -DCMAKE_TOOLCHAIN_FILE=
-          cmake --build --preset "$WEFT_CI_PRESET" --parallel
+          import runpy, sys
+          sys.argv[1:] = ["sanitizer-build"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Run ASan or UBSan tests
         if: matrix.preset != 'tsan'
-        run: ctest --preset "$WEFT_CI_PRESET" --no-tests=error -LE '^non-gating$' -E "$WEFT_LEGACY_STRESS_TEST" --output-junit "$PWD/build/$WEFT_CI_PRESET/results.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/gating.log"
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["sanitizer-test"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Report LSCQ concurrency stress result (non-gating)
         id: stress
         if: ${{ !cancelled() && matrix.preset != 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
         run: |
-          labels=$(ctest --preset "$WEFT_CI_PRESET" --print-labels)
-          selector=(-R "$WEFT_LEGACY_STRESS_TEST")
-          if grep -Eq '^[[:space:]]*non-gating[[:space:]]*$' <<< "$labels"; then
-            selector=(-L '^non-gating$')
-          fi
-          ctest --preset "$WEFT_CI_PRESET" --no-tests=error "${selector[@]}" --output-junit "$PWD/build/$WEFT_CI_PRESET/non-gating.xml" --output-log "$PWD/build/$WEFT_CI_PRESET/non-gating.log"
+          import runpy, sys
+          sys.argv[1:] = ["sanitizer-non-gating"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Run gating TSan tests
         if: matrix.preset == 'tsan'
-        run: ctest --preset tsan --label-exclude '^(experimental-queue|unbounded-queue|non-gating)$' --output-junit "$PWD/build/tsan/results.xml" --no-tests=error --output-log "$PWD/build/tsan/gating.log"
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["sanitizer-test"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Report non-gating TSan findings
         id: unbounded
         if: ${{ !cancelled() && matrix.preset == 'tsan' && steps.instrumented.outcome == 'success' }}
         continue-on-error: true
-        run: ctest --preset tsan --label-regex '^(experimental-queue|unbounded-queue|non-gating)$' --no-tests=error --output-junit "$PWD/build/tsan/non-gating.xml" --output-log "$PWD/build/tsan/non-gating.log"
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["sanitizer-non-gating"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Record CI outcome
         if: always()
-        shell: pwsh
         env:
           WEFT_EVIDENCE_STATUS: ${{ job.status }}
           WEFT_EVIDENCE_NON_GATING: ${{ steps.stress.outcome }} / ${{ steps.unbounded.outcome }}
-        run: ./.github/scripts/write-evidence.ps1 -Finalize
+        run: |
+          import runpy, sys
+          sys.argv[1:] = ["evidence-end"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Upload sanitizer reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -155,3 +155,7 @@ Mkfile.old
 
 # debug information files
 *.dwo
+
+# Python CI helper caches
+__pycache__/
+*.py[cod]

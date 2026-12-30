@@ -56,12 +56,12 @@ marker follows the file when it moves or is renamed and does not change
 whether it runs as a native smoke test.
 
 ```sh
-./genmc/run-local.sh --list
-./genmc/run-local.sh --list-quick
-./genmc/run-local.sh --quick
-./genmc/run-local.sh queue/producer_consumer.cxx
-./genmc/run-local.sh
-GENMC_TIMEOUT_SECONDS=1800 ./genmc/run-local.sh queue/mpmc_exact_once.cxx
+python3 genmc/run-local.py --list
+python3 genmc/run-local.py --list-quick
+python3 genmc/run-local.py --quick
+python3 genmc/run-local.py queue/producer_consumer.cxx
+python3 genmc/run-local.py
+GENMC_TIMEOUT_SECONDS=1800 python3 genmc/run-local.py queue/mpmc_exact_once.cxx
 ```
 
 Discovery scans `genmc/` recursively for standalone `.cxx` models. Add, move,

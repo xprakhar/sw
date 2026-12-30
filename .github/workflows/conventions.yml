@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: python
+
 jobs:
   conventions:
     name: Git conventions
@@ -17,33 +21,31 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Record CI evidence context
-        shell: pwsh
         env:
           WEFT_EVIDENCE_KIND: conventions
           WEFT_EVIDENCE_VARIANT: pr
         run: |
-          ./.github/scripts/write-evidence.ps1
+          import runpy, sys
+          sys.argv[1:] = ["evidence-start"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Check branch and commit messages
-        shell: pwsh
         env:
           PR_BASE_BRANCH: ${{ github.base_ref }}
           PR_HEAD_BRANCH: ${{ github.head_ref }}
           PR_BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          ./.github/scripts/check-conventions.ps1 `
-            -BaseBranch $env:PR_BASE_BRANCH -HeadBranch $env:PR_HEAD_BRANCH `
-            -BaseCommit $env:PR_BASE_COMMIT -HeadCommit $env:PR_HEAD_COMMIT *>&1 | Tee-Object -FilePath build/evidence/conventions.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
+          import runpy, sys
+          sys.argv[1:] = ["conventions"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Record CI outcome
         if: always()
-        shell: pwsh
         env:
           WEFT_EVIDENCE_STATUS: ${{ job.status }}
         run: |
-          ./.github/scripts/write-evidence.ps1 -Finalize
+          import runpy, sys
+          sys.argv[1:] = ["evidence-end"]
+          runpy.run_path(".github/scripts/ci.py", run_name="__main__")
       - name: Upload convention evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

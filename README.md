@@ -117,15 +117,15 @@ a supported non-Windows toolchain, such as Clang or GCC on Linux.
 
 ### GenMC (local)
 
-On Linux or WSL, use the [runner](genmc/run-local.sh) to run the RC11 model
+On Linux or WSL, use the [runner](genmc/run-local.py) to run the RC11 model
 checks, list them, or select a single test by its path relative to `genmc/`:
 
 ```sh
-./genmc/run-local.sh
-./genmc/run-local.sh --list
-./genmc/run-local.sh --quick
-./genmc/run-local.sh --list-quick
-./genmc/run-local.sh queue/producer_consumer.cxx
+python3 genmc/run-local.py
+python3 genmc/run-local.py --list
+python3 genmc/run-local.py --quick
+python3 genmc/run-local.py --list-quick
+python3 genmc/run-local.py queue/producer_consumer.cxx
 ```
 
 Add each new test as a standalone `.cxx` file with its own `main()` under
