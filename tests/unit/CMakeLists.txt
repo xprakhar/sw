@@ -1,7 +1,6 @@
 find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
-include_directories("${PROJECT_SOURCE_DIR}/src/include")
 # Discover tests with the same runtime environment used to run them.
 if(WEFT_SANITIZER)
   set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)

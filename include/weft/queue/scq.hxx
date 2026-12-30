@@ -1,4 +1,4 @@
-#include <weft/cache_remap.hxx>
+#include "../utils/cache_remap.hxx"
 
 #include <array>
 #include <atomic>
@@ -281,9 +281,8 @@ public:
     requires(std::is_nothrow_constructible_v<T, Args...> &&
              std::is_nothrow_move_assignable_v<T>)
   {
-    return try_store([&](T &slot) noexcept {
-      slot = T(std::forward<Args>(args)...);
-    });
+    return try_store(
+        [&](T &slot) noexcept { slot = T(std::forward<Args>(args)...); });
   }
 
   bool try_dequeue(T &item) {
