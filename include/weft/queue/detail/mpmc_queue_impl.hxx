@@ -33,23 +33,14 @@ public:
   push(const T &item) noexcept(std::is_nothrow_copy_assignable_v<T>)
     requires(std::is_copy_assignable_v<T>)
   {
-    return push_impl(
-        [&](T &slot) noexcept(std::is_nothrow_copy_assignable_v<T>) {
-          slot = item;
-        });
+    return emplace<insertion::assign>(item);
   }
 
   [[nodiscard]] bool
   push(T &&item) noexcept(std::is_nothrow_move_assignable_v<T>)
     requires(std::is_move_assignable_v<T>)
   {
-    return push_impl(
-        [&](T &slot) noexcept(std::is_nothrow_move_assignable_v<T>) {
-          slot = std::move(item);
-        },
-        [&](T &slot) noexcept(std::is_nothrow_move_assignable_v<T>) {
-          item = std::move(slot);
-        });
+    return emplace<insertion::assign>(std::move(item));
   }
 
   template <typename... Args>
@@ -59,11 +50,7 @@ public:
     requires(std::is_constructible_v<T, Args...> &&
              std::is_move_assignable_v<T>)
   {
-    return push_impl(
-        [&](T &slot) noexcept(std::is_nothrow_constructible_v<T, Args...>
-                                  &&std::is_nothrow_move_assignable_v<T>) {
-          slot = std::move(T(std::forward<Args>(args)...));
-        });
+    return emplace<insertion::construct>(std::forward<Args>(args)...);
   }
 
   [[nodiscard]] bool
@@ -98,13 +85,10 @@ private:
   friend class test_access;
 #endif
 
-  template <typename Store, typename Recover>
-  [[nodiscard]] bool push_impl(Store &&store, Recover &&recover) noexcept(
-      std::is_nothrow_invocable_v<Store, T &> &&
-      std::is_nothrow_invocable_v<Recover, T &>)
-    requires(std::is_invocable_v<Store, T &> &&
-             std::is_invocable_v<Recover, T &>)
-  {
+  enum class insertion { assign, construct };
+
+  template <insertion Mode, typename... Args>
+  [[nodiscard]] bool emplace(Args &&...args) {
     std::uint32_t idx;
     if (!fq_.pop(idx)) {
       if constexpr (Finalizable) {
@@ -114,28 +98,24 @@ private:
     }
 
     auto sg = make_scope_guard([&]() noexcept { fq_.push(idx); });
-    store(buffer_[idx]);
+    T &slot = buffer_[idx];
+    if constexpr (Mode == insertion::assign) {
+      // push supplies exactly one item and does not require a constructor.
+      ((slot = std::forward<Args>(args)), ...);
+    } else {
+      slot = std::move(T(std::forward<Args>(args)...));
+    }
 
     if (!aq_.push(idx)) {
-      recover(buffer_[idx]);
+      if constexpr (Finalizable && Mode == insertion::assign &&
+                    (std::is_same_v<Args, T> && ...)) {
+        // Finalization won after a move. Restore the item for the next segment.
+        ((args = std::move(slot)), ...);
+      }
       return false;
     }
     sg.dismiss();
     return true;
-  }
-
-  template <typename Store>
-  [[nodiscard]] bool
-  push_impl(Store &&store) noexcept(std::is_nothrow_invocable_v<Store, T &>)
-    requires(std::is_invocable_v<Store, T &>)
-  {
-    return push_impl(std::forward<Store>(store), [](T &) {});
-  }
-
-  inline void finalize() noexcept
-    requires(Finalizable)
-  {
-    aq_.finalize();
   }
 
   template <bool Fin> struct internal_queue {
@@ -170,18 +150,17 @@ private:
         : head_{INTERNAL_SIZE},
           tail_{is_empty ? INTERNAL_SIZE : INTERNAL_SIZE + Size},
           threshold_{is_empty ? -1 : DEQ_BUDGET} {
-      const auto zero = slot{true, 0, NIL_VAL};
-      for (std::uint32_t slot_idx = 0; slot_idx != INTERNAL_SIZE; ++slot_idx) {
-        buffer_[Layout::remap(slot_idx)].store(uint64_t(zero),
-                                               std::memory_order_relaxed);
+      const auto seeded_slots = is_empty ? 0 : Size;
+      std::uint32_t slot_idx = 0;
+      for (; slot_idx != seeded_slots; ++slot_idx) {
+        buffer_[Layout::remap(slot_idx)].store(
+            uint64_t(slot{true, 1, slot_idx}), std::memory_order_relaxed);
       }
 
-      if (!is_empty) {
-        for (std::uint32_t slot_idx = 0; slot_idx != Size; ++slot_idx) {
-          buffer_[Layout::remap(slot_idx)].store(
-              uint64_t(slot{true, 1, slot_idx}), std::memory_order_relaxed);
-        }
-        return;
+      const auto empty_slot = uint64_t(slot{true, 0, NIL_VAL});
+      for (; slot_idx != INTERNAL_SIZE; ++slot_idx) {
+        buffer_[Layout::remap(slot_idx)].store(empty_slot,
+                                              std::memory_order_relaxed);
       }
     }
 
@@ -218,7 +197,7 @@ private:
     }
 
     bool pop(std::uint32_t &out) noexcept {
-      if (threshold_.load(std::memory_order_relaxed) < 0)
+      if (threshold_.load(std::memory_order_seq_cst) < 0)
         return false;
 
       for (;;) {
@@ -271,9 +250,7 @@ private:
     }
 
     void reset_threshold() noexcept {
-      if (threshold_.load(std::memory_order_relaxed) != DEQ_BUDGET) {
-        threshold_.store(DEQ_BUDGET, std::memory_order_relaxed);
-      }
+      threshold_.store(DEQ_BUDGET, std::memory_order_seq_cst);
     }
 
   private:
