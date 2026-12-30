@@ -106,7 +106,7 @@ public:
   void enqueue(std::uint32_t index) noexcept {
     for (;;) {
       const auto tailValue = tickets.reserve_tail();
-      if (!enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
+      if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
         return; // Success
       }
     }
@@ -117,7 +117,7 @@ public:
     if ((tailValue & SCQ_Tickets::FinalizeBit) != 0) {
       return false; // Queue has been finalized
     }
-    if (!enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
+    if (enqueue_slot(tailValue & SCQ_Tickets::TailMask, index)) {
       return true; // Success
     }
     return false; // Queue is full
@@ -264,7 +264,7 @@ template <typename T, std::size_t Capacity> class SCQ {
 public:
   SCQ() : allocQueue(true), freeQueue(false) {}
 
-  int try_enqueue(const T &item) noexcept { return try_emplace(item); }
+  bool try_enqueue(const T &item) noexcept { return try_emplace(item); }
 
   bool try_enqueue(T &&item) noexcept { return try_emplace(std::move(item)); }
 
