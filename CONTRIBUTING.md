@@ -14,9 +14,8 @@ Explain when a failed enqueue can be retried.
 Refs #25
 ```
 
-The Git conventions check validates the branch name against the pull request's
-base branch and checks each commit introduced by the pull request. For `main`,
-use **Rebase and merge** to preserve the checked messages and linear history.
+Branch and commit naming are contributor guidelines, not a mandatory CI check.
+For `main`, use **Rebase and merge** to preserve linear history.
 
 
 ## Verification before review

@@ -23,15 +23,6 @@ class OrchestrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.test_option("project(unknown)")
 
-    def test_branch_and_message_conventions(self):
-        self.assertTrue(ci.valid_branch("main", "main.12"))
-        self.assertTrue(ci.valid_branch("main.25", "main.25.26"))
-        self.assertFalse(ci.valid_branch("main", "main.012"))
-        self.assertFalse(ci.valid_branch("main", "main.25.26"))
-        self.assertTrue(ci.valid_message("[CI/CD] Update workflows\n\nDescribe changes.\n"))
-        self.assertFalse(ci.valid_message("[CI/CD] Title\nNo body\n"))
-        self.assertFalse(ci.valid_message("[CI/CD] Title\n\n \n"))
-
     def test_suite_selection(self):
         self.assertEqual(ci.choose_suite("push", "refs/heads/main", "main"), "full")
         self.assertEqual(ci.choose_suite("push", "refs/heads/main.12", "main"), "quick")

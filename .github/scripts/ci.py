@@ -211,36 +211,6 @@ def sanitizer_test(non_gating=False):
         test_ctest(base, directory, gating_selector(preset), "gating", env, "results.xml")
 
 
-def valid_branch(base, head):
-    return re.fullmatch(re.escape(base) + r"\.[1-9][0-9]*", head) is not None
-
-
-def valid_message(message):
-    lines = message.splitlines()
-    return (len(lines) >= 3 and lines[1] == "" and
-            re.fullmatch(r"\[[^\[\]\s](?:[^\[\]]*[^\[\]\s])?\] \S(?:.*\S)?", lines[0]) is not None
-            and any(line.strip() for line in lines[2:]))
-
-
-def conventions():
-    EVIDENCE.mkdir(parents=True, exist_ok=True)
-    base, head = os.environ["PR_BASE_BRANCH"], os.environ["PR_HEAD_BRANCH"]
-    messages = []
-    if not valid_branch(base, head):
-        messages.append(f"Branch '{head}' must be named '{base}.<issue-number>'.")
-    revisions = os.environ["PR_BASE_COMMIT"] + ".." + os.environ["PR_HEAD_COMMIT"]
-    commits = run("git", "rev-list", revisions, "--", capture=True).stdout.splitlines()
-    for commit in commits:
-        message = run("git", "show", "--no-patch", "--format=%B", commit, "--", capture=True).stdout
-        if not valid_message(message):
-            messages.append(f"{commit} must use '[Component] Title', a blank line, and a short description.")
-    report = "\n".join(messages or ["Git conventions passed."])
-    print(report)
-    (EVIDENCE / "conventions.log").write_text(report + "\n", encoding="utf-8")
-    if messages:
-        raise RuntimeError("Git conventions failed")
-
-
 def choose_suite(event, ref, default_branch, diff_status=0):
     if event in ("schedule", "workflow_dispatch"):
         return "full"
@@ -295,7 +265,7 @@ TASKS = {
     "tsan-layout": lambda: run("sudo", "sysctl", "-w", "vm.mmap_rnd_bits=28"),
     "sanitizer-build": sanitizer_build, "sanitizer-test": sanitizer_test,
     "sanitizer-non-gating": lambda: sanitizer_test(True),
-    "conventions": conventions, "genmc-select": genmc_select,
+    "genmc-select": genmc_select,
     "install-genmc": lambda: dependencies("genmc"),
     "genmc-build": genmc_build, "genmc-run": genmc_run,
 }
