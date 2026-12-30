@@ -1,1 +1,2 @@
-/genmc/run-local.sh text eol=lf
+/genmc/run-local.py text eol=lf
+/.github/scripts/*.py text eol=lf

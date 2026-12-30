@@ -1,5 +1,14 @@
 # Repository CI and verification infrastructure
 
+CI uses Python 3.10+ and its standard library for repository-owned automation.
+The workflows invoke Python directly; CMake, CTest, Git and GenMC remain the
+underlying tools. On Windows Python imports the environment from the
+Visual Studio-provided developer command before invoking CMake; no maintained
+PowerShell or Bash helper is needed. Python is a development/CI dependency,
+not a runtime dependency of the C++ library.
+
+Run the tool-independent helper tests with `python3 .github/scripts/test_ci.py`.
+
 CI is independent of the development branch name. Build and test run on pushes
 to any branch, PRs and manual dispatch; only superseded PR runs are cancelled.
 The installed-package smoke test uses the CMake interface of the checked-out
@@ -33,10 +42,10 @@ Use GenMC v0.20.0 (upstream commit
 From Linux or WSL:
 
 ```sh
-./genmc/run-local.sh --list
-./genmc/run-local.sh --list-quick
-./genmc/run-local.sh --quick
-./genmc/run-local.sh
+python3 genmc/run-local.py --list
+python3 genmc/run-local.py --list-quick
+python3 genmc/run-local.py --quick
+python3 genmc/run-local.py
 ```
 
 The runner discovers standalone C++ models recursively, forces RC11,
