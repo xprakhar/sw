@@ -23,4 +23,6 @@ if(NOT WEFT_SANITIZER)
   install(FILES "${PROJECT_SOURCE_DIR}/include/weft/queue/umpmc_queue.hxx"
                 "${PROJECT_SOURCE_DIR}/include/weft/queue/mpmc_queue.hxx"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft/queue")
+  install(FILES "${PROJECT_SOURCE_DIR}/include/weft/queue/detail/mpmc_queue_impl.hxx"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/weft/queue/detail")
 endif()

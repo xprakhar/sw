@@ -3,6 +3,10 @@
 #include <weft/queue/mpmc_queue.hxx>
 #include <weft/utils/cache_remap.hxx>
 
+template <template <typename, std::uint64_t, bool...> class Queue>
+concept ExposesFinalizableParameter = requires { typename Queue<int, 4, true>; };
+static_assert(!ExposesFinalizableParameter<weft::mpmc_queue>);
+
 static_assert(weft::CacheRemap<char, 128, 64>::remap(1) == 64);
 
 int main() {

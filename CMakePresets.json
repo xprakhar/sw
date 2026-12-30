@@ -17,6 +17,14 @@
       }
     },
     {
+      "name": "release",
+      "displayName": "Release with tests",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "package",
       "displayName": "Release package (no tests)",
       "inherits": "default",
@@ -64,6 +72,10 @@
       "configurePreset": "default"
     },
     {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
       "name": "package",
       "configurePreset": "package"
     },
@@ -86,7 +98,16 @@
       "configurePreset": "default",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 30
       }
+    },
+    {
+      "name": "release",
+      "inherits": "default",
+      "configurePreset": "release"
     },
     {
       "name": "asan",
